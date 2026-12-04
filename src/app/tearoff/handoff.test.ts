@@ -253,7 +253,11 @@ describe("adoptTornTabs", () => {
     const [id] = adoptTornTabs([
       { kind: "agent-terminal", terminalId: AGENT, agentId: AGENT, title: "gazelle", customTitle: "reviewer" },
     ]);
-    expect(terminalBarrel.configureTerminal).toHaveBeenCalledWith(AGENT, { reattach: true, agentId: AGENT });
+    expect(terminalBarrel.configureTerminal).toHaveBeenCalledWith(AGENT, {
+      reattach: true,
+      agentId: AGENT,
+      runtime: "claude-code",
+    });
     expect(s().tabs[id].ref).toEqual({ kind: "agent-terminal", terminalId: AGENT, agentId: AGENT });
     expect(s().agents[AGENT].customTitle).toBe("reviewer");
   });

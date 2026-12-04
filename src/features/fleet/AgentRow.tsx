@@ -154,9 +154,11 @@ function AgentRowImpl({
 
   // Root-only (sub-agents re-materialize from their root's transcript). Checks kind too: an
   // orphaned sub-agent sits at depth 0 until its parent arrives.
+  const meta = runtimeMeta(runtime);
   const isRoot = depth === 0 && kind === "orchestrator";
   const finishedRoot = isRoot && (status === "done" || status === "error");
-  const canResume = finishedRoot && (runtimeMeta(runtime)?.supportsResume ?? false);
+  const canResume = finishedRoot && (meta?.supportsResume ?? false);
+  const resumeCli = meta?.defaultTitle ?? runtime;
   const restoredCopy = restored ? restoredMarkerCopy(restored, error) : null;
 
   // ── drag-to-reorder (root rows only) ──────────────────────────────────────
@@ -347,7 +349,7 @@ function AgentRowImpl({
             type="button"
             className="fleet-row__resume"
             aria-label={`Resume conversation ${displayName}`}
-            title="Resume this conversation (claude --resume)"
+            title={`Resume this conversation (${resumeCli} --resume)`}
             onClick={(e) => {
               e.stopPropagation();
               void resumeAgent(agentId, cwd);

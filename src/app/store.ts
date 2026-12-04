@@ -5665,12 +5665,15 @@ export const useAppStore = create<AppStore>()(
             const base = rebuiltTabTitle(meta);
             const title = ended ? `${base} · ended` : base;
 
-            // Reattach, don't spawn: the PTY is alive from before the reload, so
-            // no `runtime` is needed (the registry's reattach path skips the
-            // agent spawn entirely). cwd travels for the eventual re-open case.
+            // Reattach, don't spawn: the PTY is alive from before the reload.
+            // Pass runtime from the hydrated agent so exit notices name it right.
             const spawn: TerminalSpawnOptions = { reattach: true };
             if (meta.cwd) spawn.cwd = meta.cwd;
-            if (agentId) spawn.agentId = agentId;
+            if (agentId) {
+              spawn.agentId = agentId;
+              const runtime = get().agents[agentId]?.runtime;
+              if (runtime) spawn.runtime = runtime;
+            }
             configureTerminal(terminalId, spawn);
 
             const tabId = asTabId(newId());

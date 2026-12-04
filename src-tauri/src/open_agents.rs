@@ -138,6 +138,14 @@ impl Registry {
             .is_some_and(|path| record_working(path, working))
     }
 
+    /// Replace a recorded root's `session_id` in place once the runtime reveals its real id.
+    /// Still runs during shutdown so a quick quit after launch persists the discovered id.
+    pub fn update_session_id(&self, agent_id: &str, session_id: &str) -> bool {
+        self.path
+            .as_deref()
+            .is_some_and(|path| update_session_id(path, agent_id, session_id))
+    }
+
     /// What to re-open: the open entries and the pins, once each ([`plan_restore`]),
     /// minus every id in `already_running` (empty in phase 1; the host's live agents in
     /// phase 2 — an agent that survived must not be launched a second time).
@@ -208,6 +216,21 @@ fn record_working(path: &Path, working: &HashMap<String, bool>) -> bool {
         }
     }
     changed && pinned_agents::write_json_atomic(path, &list).is_ok()
+}
+
+/// Replace `agent_id`'s `session_id` in place, keeping order and `was_working`. No-op
+/// (no write, never resurrects a closed agent) if missing or already equal to `session_id`.
+fn update_session_id(path: &Path, agent_id: &str, session_id: &str) -> bool {
+    let _guard = crate::store_file::lock(path); // load → edit → save, one transaction
+    let mut list = load(path);
+    let Some(entry) = list.iter_mut().find(|a| a.agent_id == agent_id) else {
+        return false;
+    };
+    if entry.session_id == session_id {
+        return false;
+    }
+    entry.session_id = session_id.to_string();
+    pinned_agents::write_json_atomic(path, &list).is_ok()
 }
 
 /// Merge both registries, one entry per agent id: open agents first (spawn order), then pins
@@ -398,6 +421,46 @@ mod tests {
         assert_eq!(list[2].was_working, None, "not in the fleet: untouched");
         // Same facts again: nothing changed, so nothing is written.
         assert!(!record_working(&f.store, &working));
+    }
+
+    #[test]
+    fn update_session_id_updates_in_place_preserving_order_and_was_working() {
+        let f = Fixture::new("update-session");
+        record_spawn(&f.store, open("a", "placeholder")).unwrap();
+        record_spawn(&f.store, open("b", "s-b")).unwrap();
+        record_working(&f.store, &HashMap::from([("a".to_string(), true)]));
+
+        assert!(update_session_id(&f.store, "a", "discovered-uuid"));
+        let list = load(&f.store);
+        assert_eq!(ids(&list), vec!["a", "b"], "order preserved");
+        assert_eq!(list[0].session_id, "discovered-uuid");
+        assert_eq!(list[0].was_working, Some(true), "was_working preserved");
+        assert_eq!(list[1].session_id, "s-b");
+
+        // Unchanged session id is a no-op.
+        assert!(!update_session_id(&f.store, "a", "discovered-uuid"));
+        // Missing or closed agent is a no-op and never resurrects.
+        assert!(!update_session_id(&f.store, "closed", "some-id"));
+        assert_eq!(ids(&load(&f.store)), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn update_session_id_on_missing_store_does_not_write_file() {
+        let f = Fixture::new("update-session-nowrite");
+        assert!(!update_session_id(&f.store, "a", "s1"));
+        assert!(!f.store.exists(), "no store created for a no-op");
+    }
+
+    #[test]
+    fn registry_update_session_id_still_writes_during_shutdown() {
+        let f = Fixture::new("registry-update-shutdown");
+        let reg = Registry::at(f.store.clone());
+        reg.record(open("a", "placeholder")).unwrap();
+        assert!(reg.shutdown_flag().raise());
+
+        assert!(reg.update_session_id("a", "real-id"));
+        assert_eq!(load(&f.store)[0].session_id, "real-id");
+        assert!(!Registry::inert().update_session_id("a", "real-id"));
     }
 
     #[test]

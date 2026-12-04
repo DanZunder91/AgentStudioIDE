@@ -28,7 +28,7 @@ export const AGENT_RUNTIMES: readonly AgentRuntimeOption[] = [
     label: "AGY",
     subtitle: "Gemini · Antigravity CLI",
     defaultTitle: "agy",
-    supportsResume: false,
+    supportsResume: true,
     supportsContext: false,
   },
 ];

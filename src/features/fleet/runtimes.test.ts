@@ -28,7 +28,7 @@ describe("runtimes registry", () => {
       label: "AGY",
       subtitle: "Gemini · Antigravity CLI",
       defaultTitle: "agy",
-      supportsResume: false,
+      supportsResume: true,
       supportsContext: false,
     });
 

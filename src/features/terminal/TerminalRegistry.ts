@@ -294,7 +294,7 @@ export function noteAgentExited(terminalId: TerminalId, code: number): void {
   entry.pendingInput.length = 0;
   const meta = entry.spawn?.runtime ? runtimeMeta(entry.spawn.runtime) : undefined;
   const runtimeName = meta?.defaultTitle ?? "claude";
-  const supportsResume = meta?.supportsResume ?? true;
+  const supportsResume = meta?.supportsResume ?? false;
   const resumeHint = supportsResume
     ? "\r\n\x1b[2mThe conversation is saved — use ↻ Resume on the agent in the Agents rail to continue it.\x1b[0m"
     : "";
