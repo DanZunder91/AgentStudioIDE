@@ -132,12 +132,14 @@ function node(id: string, p: Partial<AgentNode>): AgentNode {
   } as AgentNode;
 }
 
-/** Seed a realistic fleet: two projects, roots with nested sub-agents in mixed states. */
-function seedFleet(): { rate: AgentId; pay: AgentId; docs: AgentId } {
+/** Seed a realistic fleet: two projects, Claude roots with nested sub-agents in mixed states, and
+ * an AGY root (idle: AGY has no hooks, so no live status or sub-agent tree). */
+function seedFleet(): { rate: AgentId; pay: AgentId; docs: AgentId; audit: AgentId } {
   const a = useAppStore.getState().agentActions;
-  let rate!: AgentId, pay!: AgentId, docs!: AgentId;
+  let rate!: AgentId, pay!: AgentId, docs!: AgentId, audit!: AgentId;
   act(() => {
     pay = a.createAgent({ cwd: PAY, title: "Fix flaky payment retries" });
+    audit = a.createAgent({ cwd: PAY, title: "Audit dependencies", runtime: "agy" });
     docs = a.createAgent({ cwd: TODO, title: "Document the REST API" });
     rate = a.createAgent({ cwd: TODO, title: "Add rate limiting" });
   });
@@ -155,6 +157,7 @@ function seedFleet(): { rate: AgentId; pay: AgentId; docs: AgentId } {
       node(pay, { kind: "orchestrator", title: "Fix flaky payment retries", branch: "fix/retry-backoff", status: "waiting_input", cwd: PAY, parentId: null }),
       sub("sa-repro", pay, "reproduce-flake", "running", PAY),
       sub("sa-bench", pay, "bench-backoff", "error", PAY),
+      node(audit, { kind: "orchestrator", title: "Audit dependencies", branch: "chore/deps", status: "idle", cwd: PAY, parentId: null, runtime: "agy" }),
     ]);
     for (const id of [rate, pay, docs, "sa-explore"]) {
       const ag = useAppStore.getState().agents[id as AgentId];
@@ -162,7 +165,7 @@ function seedFleet(): { rate: AgentId; pay: AgentId; docs: AgentId } {
     }
     a.selectAgent(rate);
   });
-  return { rate, pay, docs };
+  return { rate, pay, docs, audit };
 }
 
 async function shot(name: string): Promise<void> {
@@ -473,6 +476,31 @@ it("agent api tools — Claude Code runs agent-studio api/http, the app shows th
   await user.click(screen.getByTestId("api-send"));
   await screen.findByTestId("api-status");
   await shot("10-agent-api-tools");
+});
+
+it("runtime picker — a project's + asks Claude or AGY", async () => {
+  const { userEvent: mouse } = await import("vitest/browser");
+  await boot({ hideRight: true });
+  await mouse.click(screen.getByRole("button", { name: "New agent in todo-api" }));
+  const menu = await screen.findByTestId("runtime-picker-menu");
+  await settle(300);
+  // Crop: the rail (the menu fits inside it) from its header down to just under the menu.
+  const box = menu.getBoundingClientRect();
+  const rail = screen.getByTestId("left-rail").getBoundingClientRect();
+  const frame = document.createElement("div");
+  Object.assign(frame.style, {
+    position: "fixed",
+    left: "0px",
+    top: `${Math.round(rail.top)}px`,
+    width: `${Math.round(rail.right)}px`,
+    height: `${Math.round(box.bottom - rail.top + 20)}px`,
+    pointerEvents: "none",
+    zIndex: "9999",
+  });
+  document.body.appendChild(frame);
+  await settle(300);
+  await page.screenshot({ path: `${OUT}/12-runtime-picker.png`, element: frame });
+  frame.remove();
 });
 
 it("settings — Claude Code has Agent Studio's tools", async () => {
