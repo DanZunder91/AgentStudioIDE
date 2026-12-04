@@ -18,6 +18,7 @@ import {
   tauriBuildArgs,
 } from "./windows-smoke-config.mjs";
 import {
+  agyInstalled,
   classify,
   decideStep,
   dockerVerdict,
@@ -387,6 +388,56 @@ describe("planSteps — what runs, what is skipped, what fails without running",
     expect(decideStep(step, "linux", DOCKER)).toEqual({ step, action: "run", reason: null });
     const plain = { name: "typecheck" };
     expect(decideStep(plain, "win32", NO_DOCKER)).toEqual({ step: plain, action: "run", reason: null });
+  });
+
+  it("🔴 without AGY installed, its live step is a named SKIP; with it, a blocking run", () => {
+    const AGY = "AGY usage via the real agy CLI";
+    const without = flat(planSteps({ groups: GROUPS, platform: "darwin", docker: DOCKER, clis: { agy: false } }));
+    const entry = without.find((e) => e.step.name === AGY);
+    expect(entry.action).toBe("skip");
+    expect(entry.reason).toMatch(/`agy` is not installed/);
+    expect(without.filter((e) => e.action === "skip").map((e) => e.step.name)).toEqual([AGY, ...GATED_OFF.darwin]);
+    const withAgy = flat(planSteps({ groups: GROUPS, platform: "darwin", docker: DOCKER, clis: { agy: true } }));
+    expect(withAgy.find((e) => e.step.name === AGY).action).toBe("run");
+    expect(entry.step.blocking).not.toBe(false);
+  });
+
+  it("decideStep: a missing CLI skips only the step that needs it", () => {
+    const step = { name: "x", needsCli: "agy" };
+    expect(decideStep(step, "linux", DOCKER, { agy: false }).action).toBe("skip");
+    expect(decideStep(step, "linux", DOCKER, { agy: true }).action).toBe("run");
+    expect(decideStep({ name: "y" }, "linux", DOCKER, { agy: false }).action).toBe("run");
+  });
+});
+
+describe("agyInstalled — found where the app's resolver looks", () => {
+  const only = (...files) => (f) => files.includes(f);
+
+  it("finds agy on an absolute PATH entry, ignoring relative ones", () => {
+    const env = { PATH: "bin:/opt/tools/bin" };
+    expect(agyInstalled({ env, platform: "linux", home: "/h", isFile: only("/opt/tools/bin/agy") })).toBe(true);
+    expect(agyInstalled({ env, platform: "linux", home: "/h", isFile: only("bin/agy") })).toBe(false);
+  });
+
+  it("finds the GUI-launch installs: ~/.local/bin and the Unix absolute fallbacks", () => {
+    const env = { PATH: "" };
+    expect(agyInstalled({ env, platform: "darwin", home: "/h", isFile: only("/h/.local/bin/agy") })).toBe(true);
+    expect(agyInstalled({ env, platform: "darwin", home: "/h", isFile: only("/opt/homebrew/bin/agy") })).toBe(true);
+    expect(agyInstalled({ env, platform: "darwin", home: "/h", isFile: only() })).toBe(false);
+  });
+
+  it("on Windows, looks for agy.exe / agy.cmd and %APPDATA%\\npm, never the Unix paths", () => {
+    const env = { Path: "C:\\Tools;C:\\Other", APPDATA: "C:\\Users\\u\\AppData\\Roaming" };
+    const win = (f) => agyInstalled({ env, platform: "win32", home: "C:\\Users\\u", isFile: only(f) });
+    expect(win("C:\\Other\\agy.cmd")).toBe(true);
+    expect(win("C:\\Users\\u\\AppData\\Roaming\\npm\\agy.cmd")).toBe(true);
+    expect(win("/usr/local/bin/agy")).toBe(false);
+  });
+
+  it("an explicit AGENTSTUDIO_AGY_BIN decides alone, as it does in the app", () => {
+    const env = { AGENTSTUDIO_AGY_BIN: "/x/agy", PATH: "/usr/bin" };
+    expect(agyInstalled({ env, platform: "linux", home: "/h", isFile: only("/x/agy") })).toBe(true);
+    expect(agyInstalled({ env, platform: "linux", home: "/h", isFile: only("/usr/bin/agy") })).toBe(false);
   });
 });
 

@@ -73,6 +73,8 @@ describe("store boot defaults (pristine module registry)", () => {
     expect(boot.focusFollowsAgent).toBe(false);
     // Framed card until the user picks another style in Settings → Interface.
     expect(boot.railGroupStyle).toBe("card");
+    // Summary until the user picks another usage layout in Settings → Interface → Usage.
+    expect(boot.usageFooterStyle).toBe("summary");
     // Claude Code until the user picks another runtime in Settings.
     expect(boot.defaultAgentRuntime).toBe("claude-code");
     // The + buttons ask Claude or AGY until "Don't ask" is switched on.

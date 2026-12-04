@@ -94,6 +94,10 @@ pub struct LayoutPrefs {
     /// the list, so a newer style round-trips through an older build. [`lenient`]: bad → `None`.
     #[serde(default, deserialize_with = "lenient")]
     pub rail_group_style: Option<String>,
+    /// How the usage footer lays out Claude + AGY: `"summary"`, `"stacked"`, `"tabs"` or `"bars"`.
+    /// A string for the same reason as [`Self::rail_group_style`]; [`lenient`]: bad → `None`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub usage_footer_style: Option<String>,
     /// Ids of collapsed API-client saved-request folders (minted ids, no filesystem). Here, not in
     /// `api-store.json` (the Vault): this file is written wholesale with no Rust writer to race.
     /// A stale id is inert.
@@ -262,6 +266,7 @@ mod tests {
             collapsed_roots: vec!["/a".into(), "/c".into()],
             focus_follows_agent: true,
             rail_group_style: Some("well".into()),
+            usage_footer_style: Some("tabs".into()),
             collapsed_api_folders: vec!["f-1".into(), "f-2".into()],
             views: views(),
             active_view_id: Some("v-2".into()),
@@ -391,6 +396,61 @@ mod tests {
             vec!["/a".to_string(), "/b".to_string()],
             "a malformed style must not take the folder order down with it"
         );
+    }
+
+    #[test]
+    fn usage_footer_style_round_trips_and_serializes_camel_case() {
+        let f = Fixture::new("ufs");
+        save(&f.store, &sample()).unwrap();
+        assert_eq!(load(&f.store).usage_footer_style.as_deref(), Some("tabs"));
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            json.contains("\"usageFooterStyle\":\"tabs\""),
+            "got: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_usage_footer_style_loads_it_as_none() {
+        let f = Fixture::new("ufs-old");
+        std::fs::write(
+            &f.store,
+            r#"{ "folderOrder": ["/a"], "railGroupStyle": "well" }"#,
+        )
+        .unwrap();
+        let prefs = load(&f.store);
+        assert_eq!(prefs.usage_footer_style, None);
+        assert_eq!(prefs.rail_group_style.as_deref(), Some("well"));
+    }
+
+    #[test]
+    fn a_usage_footer_style_this_build_does_not_know_survives_a_round_trip() {
+        let f = Fixture::new("ufs-future");
+        std::fs::write(&f.store, r#"{ "usageFooterStyle": "matrix" }"#).unwrap();
+        let prefs = load(&f.store);
+        assert_eq!(prefs.usage_footer_style.as_deref(), Some("matrix"));
+        save(&f.store, &prefs).unwrap();
+        assert_eq!(load(&f.store).usage_footer_style.as_deref(), Some("matrix"));
+    }
+
+    #[test]
+    fn a_wrong_shaped_usage_footer_style_costs_nothing_else() {
+        for junk in ["42", "true", "[]", "{}", "null"] {
+            let f = Fixture::new("ufs-bad");
+            std::fs::write(
+                &f.store,
+                format!(r#"{{ "folderOrder": ["/a", "/b"], "usageFooterStyle": {junk} }}"#),
+            )
+            .unwrap();
+            let prefs = load(&f.store);
+            assert_eq!(prefs.usage_footer_style, None, "{junk}");
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "{junk}"
+            );
+        }
     }
 
     #[test]

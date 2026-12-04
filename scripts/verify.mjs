@@ -4,6 +4,8 @@
  * no Docker means fail with a reason, never skip. `--plan` prints the plan and runs nothing. */
 
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,6 +59,15 @@ const LOCAL_INTEGRATION = [
       "test", "--manifest-path", "src-tauri/Cargo.toml", "--lib", "--",
       "--ignored", "--exact", "usage::tests::live_smoke_reads_real_usage_from_the_cli",
     ],
+  },
+  {
+    name: "AGY usage via the real agy CLI",
+    cmd: "cargo",
+    args: [
+      "test", "--manifest-path", "src-tauri/Cargo.toml", "--lib", "--",
+      "--ignored", "--exact", "agy_usage::tests::live_smoke_reads_real_usage_from_agy",
+    ],
+    needsCli: "agy",
   },
   {
     name: "context window via the real claude CLI",
@@ -357,9 +368,38 @@ function probeDocker() {
   );
 }
 
-/** Pure. `skip` only when redundant on this OS (`skipOn`); a Docker step without Docker fails in
- * its own class, so a blocking one still fails the run, with the cause printed. */
-export function decideStep(step, platform, docker) {
+/** Pure; mirrors `agent::agy::resolve_binary`'s search order. `isFile(path)` → bool. */
+export function agyInstalled({ env, platform, home, isFile }) {
+  if (env.AGENTSTUDIO_AGY_BIN) return isFile(env.AGENTSTUDIO_AGY_BIN);
+  const win = platform === "win32";
+  const p = win ? path.win32 : path.posix;
+  const names = win ? ["agy.exe", "agy.cmd"] : ["agy"];
+  const dirs = String(env.PATH ?? env.Path ?? "")
+    .split(win ? ";" : ":")
+    .filter((d) => p.isAbsolute(d));
+  const candidates = [
+    ...names.flatMap((n) => dirs.map((d) => p.join(d, n))),
+    ...(home ? [p.join(home, ".local", "bin", win ? "agy.exe" : "agy")] : []),
+    ...(win ? [] : ["/usr/local/bin/agy", "/opt/homebrew/bin/agy", "/usr/bin/agy"]),
+    ...(win && env.APPDATA ? [p.join(env.APPDATA, "npm", "agy.cmd")] : []),
+  ];
+  return candidates.some(isFile);
+}
+
+function probeAgy() {
+  const isFile = (f) => {
+    try {
+      return statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  };
+  return agyInstalled({ env: process.env, platform: process.platform, home: os.homedir(), isFile });
+}
+
+/** Pure. `skip` only when redundant on this OS (`skipOn`) or its CLI is absent (`needsCli`, where
+ * the app shows nothing either); a Docker step without Docker fails in its own class. */
+export function decideStep(step, platform, docker, clis = {}) {
   const hostSkip = step.skipOn?.[platform];
   if (hostSkip) return { step, action: "skip", reason: hostSkip };
   if (step.onlyOn && !step.onlyOn.platforms.includes(platform)) {
@@ -368,17 +408,26 @@ export function decideStep(step, platform, docker) {
   if (step.needsDocker && !docker.available) {
     return { step, action: "fail", reason: `Docker is not available on this machine — ${docker.reason}` };
   }
+  if (step.needsCli && clis[step.needsCli] === false) {
+    return {
+      step,
+      action: "skip",
+      reason: `\`${step.needsCli}\` is not installed here (searched where the app looks), so the app hides it too`,
+    };
+  }
   return { step, action: "run", reason: null };
 }
 
 /** Pure. Only `--no-network` (external group) and `--no-docker` (fixture step) drop steps; every
  * other step runs, skips with a reason, or fails with a reason. */
-export function planSteps({ groups, platform, docker, skipDocker = false, skipExternal = false }) {
+export function planSteps({ groups, platform, docker, clis = {}, skipDocker = false, skipExternal = false }) {
   return groups
     .filter((g) => !(g.external && skipExternal))
     .map((g) => ({
       group: g.name,
-      entries: g.steps.filter((s) => !(s.needsFixture && skipDocker)).map((s) => decideStep(s, platform, docker)),
+      entries: g.steps
+        .filter((s) => !(s.needsFixture && skipDocker))
+        .map((s) => decideStep(s, platform, docker, clis)),
     }));
 }
 
@@ -459,7 +508,8 @@ function main() {
     console.log(yellow(`  Docker is not available on this machine — ${docker.reason}.`));
     console.log(dim("  Every step that needs it will be reported as FAILED (not skipped); the rest still run.\n"));
   }
-  const plan = planSteps({ groups: GROUPS, platform: process.platform, docker, skipDocker, skipExternal });
+  const clis = { agy: probeAgy() };
+  const plan = planSteps({ groups: GROUPS, platform: process.platform, docker, clis, skipDocker, skipExternal });
 
   if (args.includes("--plan")) {
     // Print what this host WOULD do — run / skip / fail, with each reason — and run nothing.

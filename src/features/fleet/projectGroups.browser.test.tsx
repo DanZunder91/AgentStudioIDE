@@ -175,7 +175,7 @@ describe("agent rail — project styles", () => {
     }
   });
 
-  it("🔴 choosing a style in Settings → Interface restyles the rail", async () => {
+  it("🔴 choosing a style in Settings → Interface → Project groups restyles the rail", async () => {
     mount("card");
     await settle();
     const click = async (el: Element | null) => {
@@ -184,6 +184,7 @@ describe("agent rail — project styles", () => {
     };
     await click(document.querySelector('[aria-label="Settings"]'));
     await click(document.querySelector('[data-testid="settings-interface"]'));
+    await click(document.querySelector('[data-testid="settings-project-groups"]'));
     await click(document.querySelector('[data-testid="rail-group-style-well"]'));
 
     expect(tree()).toHaveClass("fleet-tree--groups-well");

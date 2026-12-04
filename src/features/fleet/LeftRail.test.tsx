@@ -30,6 +30,12 @@ const usageStore = vi.hoisted(() => {
   };
 });
 vi.mock("../usage/usageStore", () => usageStore);
+// …and the AGY poller beside it, for the same reason.
+vi.mock("../usage/agyUsageStore", () => ({
+  useAgyUsageStore: <T,>(selector: (s: { snapshot: null; error: null; loading: boolean }) => T): T =>
+    selector({ snapshot: null, error: null, loading: false }),
+  startAgyUsagePolling: vi.fn(() => vi.fn()),
+}));
 
 import { useAppStore } from "../../app/store";
 import type { AgentEvent, AgentId } from "../../app/types";

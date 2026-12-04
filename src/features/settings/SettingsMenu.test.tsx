@@ -273,6 +273,10 @@ describe("SettingsMenu — Interface page", () => {
     fireEvent.click(trigger());
     fireEvent.click(screen.getByTestId("settings-interface"));
   };
+  const openGroups = () => {
+    openInterface();
+    fireEvent.click(screen.getByTestId("settings-project-groups"));
+  };
   const choice = (style: string) => screen.getByTestId(`rail-group-style-${style}`);
   const lastSaved = () => {
     const calls = layoutPrefsIpc.saveLayoutPrefs.mock.calls;
@@ -300,7 +304,7 @@ describe("SettingsMenu — Interface page", () => {
 
   it("lists the four project styles, Framed card marked as the default", () => {
     render(<SettingsMenu />);
-    openInterface();
+    openGroups();
     const radios = screen.getAllByRole("menuitemradio");
     expect(radios.map((r) => r.getAttribute("data-testid"))).toEqual([
       "rail-group-style-card",
@@ -317,7 +321,7 @@ describe("SettingsMenu — Interface page", () => {
       s.railGroupStyle = "divider";
     });
     render(<SettingsMenu />);
-    openInterface();
+    openGroups();
     expect(choice("divider")).toHaveAttribute("aria-checked", "true");
     for (const other of ["card", "well", "pinned"]) {
       expect(choice(other)).toHaveAttribute("aria-checked", "false");
@@ -326,7 +330,7 @@ describe("SettingsMenu — Interface page", () => {
 
   it("🔴 choosing a style sets it in the store and persists it", () => {
     render(<SettingsMenu />);
-    openInterface();
+    openGroups();
 
     fireEvent.click(choice("pinned"));
 
@@ -335,7 +339,7 @@ describe("SettingsMenu — Interface page", () => {
     expect(choice("pinned")).toHaveAttribute("aria-checked", "true");
     expect(choice("card")).toHaveAttribute("aria-checked", "false");
     // The page stays open, so the choice can be compared against the rail.
-    expect(screen.getByRole("menu", { name: "Interface settings" })).toBeInTheDocument();
+    expect(screen.getByRole("menu", { name: "Project groups settings" })).toBeInTheDocument();
   });
 
   it("Back returns to the first page and puts focus back on the Interface item", () => {
@@ -359,10 +363,122 @@ describe("SettingsMenu — Interface page", () => {
     expect(screen.getByRole("menu", { name: "Settings menu" })).toBeInTheDocument();
   });
 
-  it("a click inside the Interface page does not close the menu", () => {
+  it("a click inside a sub-page does not close the menu", () => {
     render(<SettingsMenu />);
-    openInterface();
+    openGroups();
     fireEvent.mouseDown(choice("well"));
     expect(popover()).not.toBeNull();
+  });
+});
+
+describe("SettingsMenu — Interface sub-pages", () => {
+  const openInterface = () => {
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId("settings-interface"));
+  };
+  const openUsage = () => {
+    openInterface();
+    fireEvent.click(screen.getByTestId("settings-usage"));
+  };
+  const usageChoice = (style: string) => screen.getByTestId(`usage-footer-style-${style}`);
+  const lastSaved = () => {
+    const calls = layoutPrefsIpc.saveLayoutPrefs.mock.calls;
+    expect(calls.length, "saveLayoutPrefs should have run").toBeGreaterThan(0);
+    return calls[calls.length - 1][0] as { usageFooterStyle?: string };
+  };
+
+  it("the first page names both choices beside the Interface item", () => {
+    useAppStore.setState((s) => {
+      s.railGroupStyle = "pinned";
+      s.usageFooterStyle = "tabs";
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const item = screen.getByTestId("settings-interface");
+    expect(item).toHaveTextContent("Project groups: Pinned header bar");
+    expect(item).toHaveTextContent("Usage: Tabs");
+  });
+
+  it("the Interface page is two sub-pages, each naming its current choice", () => {
+    render(<SettingsMenu />);
+    openInterface();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.getAttribute("data-testid"))).toEqual([
+      "settings-project-groups",
+      "settings-usage",
+    ]);
+    expect(items[0]).toHaveTextContent("Project groupsFramed card");
+    expect(items[1]).toHaveTextContent("UsageSummary");
+    expect(screen.queryAllByRole("menuitemradio")).toEqual([]);
+  });
+
+  it("Project groups opens today's page; Back returns to Interface with focus on that item", () => {
+    render(<SettingsMenu />);
+    openInterface();
+    fireEvent.click(screen.getByTestId("settings-project-groups"));
+
+    expect(screen.getByRole("menu", { name: "Project groups settings" })).toBeInTheDocument();
+    expect(screen.getByTestId("settings-back")).toHaveFocus();
+    expect(screen.getByTestId("settings-back")).toHaveAccessibleName("Back to Interface");
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(4);
+
+    fireEvent.click(screen.getByTestId("settings-back"));
+    expect(screen.getByRole("menu", { name: "Interface settings" })).toBeInTheDocument();
+    expect(screen.getByTestId("settings-project-groups")).toHaveFocus();
+  });
+
+  it("Usage lists the four layouts in order, Summary marked as the default", () => {
+    render(<SettingsMenu />);
+    openUsage();
+
+    expect(screen.getByRole("menu", { name: "Usage settings" })).toBeInTheDocument();
+    expect(screen.getByTestId("settings-back")).toHaveFocus();
+    const radios = screen.getAllByRole("menuitemradio");
+    expect(radios.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "usage-footer-style-summary",
+      "usage-footer-style-stacked",
+      "usage-footer-style-tabs",
+      "usage-footer-style-bars",
+    ]);
+    expect(usageChoice("summary")).toHaveTextContent("Summary · default");
+    expect(usageChoice("bars")).not.toHaveTextContent("default");
+    expect(usageChoice("summary")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("One agent installed: no headers, tabs or summary line.")).toBeInTheDocument();
+  });
+
+  it("checks exactly the store's layout", () => {
+    useAppStore.setState((s) => {
+      s.usageFooterStyle = "stacked";
+    });
+    render(<SettingsMenu />);
+    openUsage();
+    expect(usageChoice("stacked")).toHaveAttribute("aria-checked", "true");
+    for (const other of ["summary", "tabs", "bars"]) {
+      expect(usageChoice(other)).toHaveAttribute("aria-checked", "false");
+    }
+  });
+
+  it("🔴 choosing a layout sets it in the store and persists it; the page stays open", () => {
+    render(<SettingsMenu />);
+    openUsage();
+
+    fireEvent.click(usageChoice("bars"));
+
+    expect(useAppStore.getState().usageFooterStyle).toBe("bars");
+    expect(lastSaved().usageFooterStyle).toBe("bars");
+    expect(usageChoice("bars")).toHaveAttribute("aria-checked", "true");
+    expect(usageChoice("summary")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("menu", { name: "Usage settings" })).toBeInTheDocument();
+  });
+
+  it("Back from Usage returns to Interface with focus on the Usage item, naming the new choice", () => {
+    render(<SettingsMenu />);
+    openUsage();
+    fireEvent.click(usageChoice("tabs"));
+    fireEvent.click(screen.getByTestId("settings-back"));
+
+    expect(screen.getByRole("menu", { name: "Interface settings" })).toBeInTheDocument();
+    expect(screen.getByTestId("settings-usage")).toHaveFocus();
+    expect(screen.getByTestId("settings-usage")).toHaveTextContent("Tabs");
   });
 });

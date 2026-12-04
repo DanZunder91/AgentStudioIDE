@@ -160,7 +160,8 @@
 }
 /* Numbers we could not re-verify: dashed, so "stale" is legible without dimming
    the text (an opacity fade would push the ok tone under 4.5:1). */
-.usage--stale .usage__chip {
+.usage--stale .usage__chip,
+.usage__group--stale .usage__chip {
   border-style: dashed;
 }
 
@@ -216,5 +217,212 @@
   .usage__refresh--busy svg,
   .usage__placeholder {
     animation: none;
+  }
+}
+
+/* ── two agents (Settings → Interface → Usage) ── each layout reuses the rows above; every box is
+   `min-width: 0` so the ~290px rail never scrolls sideways (`usageFooter.browser.test.tsx`). */
+.usage__group {
+  min-width: 0;
+  margin-top: 4px;
+}
+.usage__group + .usage__group {
+  margin-top: 8px;
+}
+.usage[data-layout="summary"] .usage__group + .usage__group {
+  margin-top: 2px;
+}
+.usage__group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+.usage__dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--text-dim);
+}
+.usage__dot[data-provider="claude"] {
+  background: var(--runtime-claude);
+}
+.usage__dot[data-provider="agy"] {
+  background: var(--runtime-agy);
+}
+
+/* A window at 100%: when it comes back matters more than the number, so it is shown inline. */
+.usage__resets {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+/* Bars: the bar wraps onto its own line under the label; the number drops its pill. */
+.usage__row--bar {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.usage__row--bar + .usage__row--bar {
+  margin-top: 4px;
+}
+.usage__row--bar .usage__chip {
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.usage__bar {
+  flex: 1 0 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+.usage__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--usage-ok);
+}
+.usage__bar-fill[data-tone="warn"] {
+  background: var(--usage-warn);
+}
+.usage__bar-fill[data-tone="danger"] {
+  background: var(--usage-danger);
+}
+
+/* Tabs: a segmented switch; each tab carries its agent's peak in the tone colours. */
+.usage__tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.usage__tab {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.usage__tab:hover {
+  color: var(--text);
+}
+.usage__tab[aria-selected="true"] {
+  background: var(--bg-elev);
+  color: var(--text);
+}
+.usage__tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.usage__tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.usage__tab-peak {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--usage-ok);
+}
+.usage__tab-peak[data-tone="warn"] {
+  font-weight: 600;
+  color: var(--usage-warn);
+}
+.usage__tab-peak[data-tone="danger"] {
+  font-weight: 700;
+  color: var(--usage-danger);
+}
+.usage__tabs + .usage__group {
+  margin-top: 6px;
+}
+
+/* Summary: one button per agent (caret, name, "5h"/"wk" peaks) that opens its rows. */
+.usage__summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 22px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.usage__summary:hover {
+  background: var(--bg-elev);
+}
+.usage__summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.usage__summary .usage__chip {
+  cursor: pointer;
+}
+.usage__caret {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  transition: transform 120ms ease;
+}
+.usage__summary[aria-expanded="true"] .usage__caret {
+  transform: rotate(90deg);
+}
+.usage__summary-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+.usage__chip--period {
+  padding: 0 6px;
+}
+.usage__period {
+  margin-right: 4px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.usage__rows--nested {
+  margin: 2px 0 4px;
+  padding-left: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage__caret {
+    transition: none;
   }
 }

@@ -1,6 +1,6 @@
 /** Titlebar gear popover with local open state (a lightweight menu, not a store overlay); owns its
- * keyboard and click-away. "Interface…" is a second page, so the menu stays short as appearance
- * options are added. */
+ * keyboard and click-away. "Interface" is a page of sub-pages (Project groups, Usage), so the menu
+ * stays short as appearance options are added. */
 
 import { useEffect, useRef, useState } from "react";
 
@@ -13,10 +13,49 @@ import {
 } from "../fleet/railGroupStyle";
 import { RuntimeIcon } from "../fleet/RuntimeIcon";
 import { AGENT_RUNTIMES, runtimeLabel } from "../fleet/runtimes";
+import {
+  DEFAULT_USAGE_FOOTER_STYLE,
+  USAGE_FOOTER_STYLE_OPTIONS,
+  usageFooterStyleLabel,
+} from "../usage/usageFooterStyle";
 import { ClaudeMcpItem } from "./ClaudeMcpItem";
+import { UsageFooterPreview } from "./UsageFooterPreview";
 import "./settings.css";
 
-type Page = "main" | "interface";
+type Page = "main" | "interface" | "groups" | "usage";
+
+/** Where focus lands after a page change: the new page's Back button going in, the item that
+ * opened the page coming back out. */
+type FocusTarget = "back" | "interface" | "groups" | "usage";
+
+/** A sub-page's heading: Back (to `backLabel`) and the page title. */
+function PageHead({
+  title,
+  backLabel,
+  buttonRef,
+  onBack,
+}: {
+  title: string;
+  backLabel: string;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+  onBack: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="settings-menu__page-head">
+      <button
+        type="button"
+        ref={buttonRef}
+        className="settings-menu__back"
+        aria-label={backLabel}
+        data-testid="settings-back"
+        onClick={onBack}
+      >
+        <span aria-hidden="true">‹</span>
+      </button>
+      <span className="settings-menu__title">{title}</span>
+    </div>
+  );
+}
 
 /** A drawing of each project style, so the choice is made by eye; `currentColor` strokes. */
 function RailGroupPreview({ style }: { style: RailGroupStyle }): React.JSX.Element {
@@ -92,7 +131,9 @@ export function SettingsMenu(): React.JSX.Element {
   // (its Back button) and back on the item they came from.
   const backRef = useRef<HTMLButtonElement | null>(null);
   const interfaceItemRef = useRef<HTMLButtonElement | null>(null);
-  const pageChanged = useRef(false);
+  const groupsItemRef = useRef<HTMLButtonElement | null>(null);
+  const usageItemRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocus = useRef<FocusTarget | null>(null);
 
   const focusFollowsAgent = useAppStore((s) => s.focusFollowsAgent);
   const defaultAgentRuntime = useAppStore((s) => s.defaultAgentRuntime);
@@ -111,15 +152,24 @@ export function SettingsMenu(): React.JSX.Element {
   );
   const railGroupStyle = useAppStore((s) => s.railGroupStyle);
   const setRailGroupStyle = useAppStore((s) => s.workspaceActions.setRailGroupStyle);
+  const usageFooterStyle = useAppStore((s) => s.usageFooterStyle);
+  const setUsageFooterStyle = useAppStore((s) => s.workspaceActions.setUsageFooterStyle);
 
-  const goTo = (next: Page) => {
-    pageChanged.current = true;
+  const goTo = (next: Page, focus: FocusTarget) => {
+    pendingFocus.current = focus;
     setPage(next);
   };
   useEffect(() => {
-    if (!pageChanged.current) return;
-    pageChanged.current = false;
-    (page === "interface" ? backRef : interfaceItemRef).current?.focus();
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    const ref = {
+      back: backRef,
+      interface: interfaceItemRef,
+      groups: groupsItemRef,
+      usage: usageItemRef,
+    }[target];
+    ref.current?.focus();
   }, [page]);
 
   // Close on Esc or a click outside the menu. Installed only while open, so a
@@ -167,19 +217,60 @@ export function SettingsMenu(): React.JSX.Element {
           aria-label="Interface settings"
           data-testid="settings-popover"
         >
-          <div className="settings-menu__page-head">
+          <PageHead
+            title="Interface"
+            backLabel="Back to settings"
+            buttonRef={backRef}
+            onBack={() => goTo("main", "interface")}
+          />
+          <div className="settings-menu__section">
             <button
               type="button"
-              ref={backRef}
-              className="settings-menu__back"
-              aria-label="Back to settings"
-              data-testid="settings-back"
-              onClick={() => goTo("main")}
+              ref={groupsItemRef}
+              role="menuitem"
+              aria-haspopup="true"
+              className="settings-menu__item settings-menu__item--nav"
+              data-testid="settings-project-groups"
+              onClick={() => goTo("groups", "back")}
             >
-              <span aria-hidden="true">‹</span>
+              <span className="settings-menu__label-text">Project groups</span>
+              <span className="settings-menu__hint">{railGroupStyleLabel(railGroupStyle)}</span>
+              <span className="settings-menu__chevron" aria-hidden="true">
+                ›
+              </span>
             </button>
-            <span className="settings-menu__title">Interface</span>
+            <button
+              type="button"
+              ref={usageItemRef}
+              role="menuitem"
+              aria-haspopup="true"
+              className="settings-menu__item settings-menu__item--nav"
+              data-testid="settings-usage"
+              onClick={() => goTo("usage", "back")}
+            >
+              <span className="settings-menu__label-text">Usage</span>
+              <span className="settings-menu__hint">{usageFooterStyleLabel(usageFooterStyle)}</span>
+              <span className="settings-menu__chevron" aria-hidden="true">
+                ›
+              </span>
+            </button>
           </div>
+        </div>
+      )}
+
+      {open && page === "groups" && (
+        <div
+          className="settings-menu__popover"
+          role="menu"
+          aria-label="Project groups settings"
+          data-testid="settings-popover"
+        >
+          <PageHead
+            title="Project groups"
+            backLabel="Back to Interface"
+            buttonRef={backRef}
+            onBack={() => goTo("interface", "groups")}
+          />
 
           <div
             className="settings-menu__section"
@@ -215,6 +306,57 @@ export function SettingsMenu(): React.JSX.Element {
         </div>
       )}
 
+      {open && page === "usage" && (
+        <div
+          className="settings-menu__popover"
+          role="menu"
+          aria-label="Usage settings"
+          data-testid="settings-popover"
+        >
+          <PageHead
+            title="Usage"
+            backLabel="Back to Interface"
+            buttonRef={backRef}
+            onBack={() => goTo("interface", "usage")}
+          />
+
+          <div
+            className="settings-menu__section"
+            role="group"
+            aria-labelledby="settings-usage-footer-label"
+          >
+            <span className="settings-menu__section-label" id="settings-usage-footer-label">
+              Usage footer · Claude + AGY
+            </span>
+            {USAGE_FOOTER_STYLE_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={usageFooterStyle === option.value}
+                className="settings-menu__choice"
+                data-testid={`usage-footer-style-${option.value}`}
+                onClick={() => setUsageFooterStyle(option.value)}
+              >
+                <UsageFooterPreview style={option.value} />
+                <span className="settings-menu__choice-text">
+                  <span className="settings-menu__label-text">
+                    {option.label}
+                    {option.value === DEFAULT_USAGE_FOOTER_STYLE && (
+                      <span className="settings-menu__default"> · default</span>
+                    )}
+                  </span>
+                  <span className="settings-menu__hint">{option.hint}</span>
+                </span>
+              </button>
+            ))}
+            <span className="settings-menu__hint settings-menu__footnote">
+              One agent installed: no headers, tabs or summary line.
+            </span>
+          </div>
+        </div>
+      )}
+
       {open && page === "main" && (
         <div
           className="settings-menu__popover"
@@ -229,11 +371,16 @@ export function SettingsMenu(): React.JSX.Element {
             aria-haspopup="true"
             className="settings-menu__item settings-menu__item--nav"
             data-testid="settings-interface"
-            onClick={() => goTo("interface")}
+            onClick={() => goTo("interface", "back")}
           >
             <span className="settings-menu__label-text">Interface</span>
             <span className="settings-menu__hint">
-              Project groups: {railGroupStyleLabel(railGroupStyle)}
+              <span className="settings-menu__hint-line">
+                Project groups: {railGroupStyleLabel(railGroupStyle)}
+              </span>
+              <span className="settings-menu__hint-line">
+                Usage: {usageFooterStyleLabel(usageFooterStyle)}
+              </span>
             </span>
             <span className="settings-menu__chevron" aria-hidden="true">
               ›

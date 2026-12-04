@@ -10,3 +10,9 @@ import type { UsageSnapshot } from "./usageTypes";
 export function claudeUsage(): Promise<UsageSnapshot> {
   return invoke<UsageSnapshot>("claude_usage", {});
 }
+
+/** The same contract for AGY, read from `agy usage --json`. `cli-missing` (not installed) and
+ * `not-signed-in` make the footer hide AGY rather than show an error. */
+export function agyUsage(): Promise<UsageSnapshot> {
+  return invoke<UsageSnapshot>("agy_usage", {});
+}

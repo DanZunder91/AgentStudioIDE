@@ -10,8 +10,13 @@ import {
   formatFetchedAt,
   formatPct,
   formatResetsAt,
+  formatResetsShort,
   formatUsedPct,
+  isExhausted,
+  NO_AGENT_CLI,
   parseUsageError,
+  peakPct,
+  usagePeriod,
   usageTone,
   type UsageTone,
 } from "./usageFormat";
@@ -335,7 +340,7 @@ describe("describeUsageError", () => {
   // information — the whole reason the union has six members is that the six
   // failures need six different next moves.
   it("gives every code its own distinct sentence", () => {
-    const sentences = CODES.map(describeUsageError);
+    const sentences = CODES.map((code) => describeUsageError(code));
     expect(new Set(sentences).size).toBe(CODES.length);
   });
 
@@ -402,5 +407,113 @@ describe("properties", () => {
         expect(s).not.toMatch(/-|NaN|undefined/);
       }),
     );
+  });
+});
+
+describe("describeUsageError — agy", () => {
+  it("names the agy CLI and its own fix", () => {
+    expect(describeUsageError("cli-missing", "agy")).toBe(
+      "Couldn't find the agy CLI — install it, or make sure it is on the PATH this app sees, then retry.",
+    );
+    expect(describeUsageError("not-signed-in", "agy")).toBe(
+      "The agy CLI is signed out — run agy in a terminal and sign in, then retry.",
+    );
+    expect(describeUsageError("cli-failed", "agy")).toBe(
+      "The agy CLI ran but exited with an error — retry, or run agy usage in a terminal to see what it reports.",
+    );
+    expect(describeUsageError("timeout", "agy")).toBe(
+      "The agy CLI did not answer in time — retry in a moment.",
+    );
+  });
+
+  it("never sends an AGY user to the claude CLI", () => {
+    for (const code of ["cli-missing", "not-signed-in", "cli-failed", "timeout", "parse"] as const) {
+      expect(describeUsageError(code, "agy")).not.toMatch(/claude/);
+    }
+  });
+
+  it("has one sentence for neither CLI being found, naming both", () => {
+    expect(NO_AGENT_CLI).toBe(
+      "Couldn't find the claude or agy CLI — install one, or make sure it is on the PATH this app sees, then retry.",
+    );
+  });
+});
+
+describe("usagePeriod", () => {
+  it("reads Claude's and AGY's keys", () => {
+    expect(usagePeriod("current-session")).toBe("5h");
+    expect(usagePeriod("five_hour")).toBe("5h");
+    expect(usagePeriod("gemini-5h")).toBe("5h");
+    expect(usagePeriod("claude-gpt-5h")).toBe("5h");
+    expect(usagePeriod("current-week-all-models")).toBe("week");
+    expect(usagePeriod("current-week-fable")).toBe("week");
+    expect(usagePeriod("seven_day")).toBe("week");
+    expect(usagePeriod("gemini-week")).toBe("week");
+  });
+
+  it("is null for a key that names neither", () => {
+    expect(usagePeriod("gemini-daily-limit-remaining")).toBeNull();
+    expect(usagePeriod("extra-usage")).toBeNull();
+    expect(usagePeriod("v5h2")).toBeNull();
+  });
+});
+
+describe("peakPct", () => {
+  const windows = [
+    { key: "gemini-5h", usedPct: 100 },
+    { key: "gemini-week", usedPct: 36.2 },
+    { key: "claude-gpt-5h", usedPct: 0 },
+    { key: "claude-gpt-week", usedPct: 140 },
+  ];
+
+  it("is the highest use, clamped like every label", () => {
+    expect(peakPct(windows)).toBe(100);
+    expect(peakPct(windows, "5h")).toBe(100);
+    expect(peakPct(windows, "week")).toBe(100);
+    expect(peakPct([{ key: "a-week", usedPct: 12 }, { key: "b-week", usedPct: 20 }], "week")).toBe(20);
+  });
+
+  it("is null when nothing matches", () => {
+    expect(peakPct([])).toBeNull();
+    expect(peakPct([{ key: "gemini-5h", usedPct: 3 }], "week")).toBeNull();
+  });
+
+  it("never reports NaN as a peak", () => {
+    expect(peakPct([{ key: "x-5h", usedPct: Number.NaN }])).toBe(0);
+  });
+});
+
+describe("isExhausted", () => {
+  it("is true exactly when the label reads 100%", () => {
+    expect(isExhausted(100)).toBe(true);
+    expect(isExhausted(99.5)).toBe(true);
+    expect(isExhausted(120)).toBe(true);
+    expect(isExhausted(99.4)).toBe(false);
+    expect(isExhausted(0)).toBe(false);
+    expect(isExhausted(Number.NaN)).toBe(false);
+  });
+});
+
+describe("formatResetsShort", () => {
+  const NOW = at(2026, 6, 23, 9, 0);
+
+  it("is empty without a usable time", () => {
+    expect(formatResetsShort(null, NOW)).toBe("");
+    expect(formatResetsShort(Number.NaN, NOW)).toBe("");
+    expect(formatResetsShort(NOW + HR, Number.POSITIVE_INFINITY)).toBe("");
+    // Finite, but past the last instant a Date can hold.
+    expect(formatResetsShort(9e15, NOW)).toBe("");
+  });
+
+  it("counts down in compact units, truncating", () => {
+    expect(formatResetsShort(NOW - MIN, NOW)).toBe("resets now");
+    expect(formatResetsShort(NOW + 59_000, NOW)).toBe("resets now");
+    expect(formatResetsShort(NOW + 34 * MIN + 59_000, NOW)).toBe("resets 34m");
+    expect(formatResetsShort(NOW + HR + 7 * MIN + 30_000, NOW)).toBe("resets 1h 7m");
+    expect(formatResetsShort(NOW + 4 * HR, NOW)).toBe("resets 4h");
+  });
+
+  it("names the weekday and time past a day", () => {
+    expect(formatResetsShort(at(2026, 6, 26, 11, 0), NOW)).toBe("resets Sun 11:00 AM");
   });
 });

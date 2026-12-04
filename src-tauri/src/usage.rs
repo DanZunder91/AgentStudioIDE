@@ -176,7 +176,7 @@ fn interpret(
 }
 
 /// Does either stream say the CLI is not authenticated? Case-insensitive.
-fn looks_signed_out(captured: &Captured) -> bool {
+pub(crate) fn looks_signed_out(captured: &Captured) -> bool {
     let haystack = format!("{}\n{}", captured.stdout, captured.stderr).to_lowercase();
     SIGNED_OUT_MARKERS
         .iter()
@@ -185,7 +185,7 @@ fn looks_signed_out(captured: &Captured) -> bool {
 
 /// The first non-blank line, ANSI-stripped and truncated — short enough to be an
 /// error detail, never the whole capture.
-fn first_line(text: &str) -> Option<String> {
+pub(crate) fn first_line(text: &str) -> Option<String> {
     let line = strip_ansi(text)
         .lines()
         .map(str::trim)
@@ -203,7 +203,7 @@ fn first_line(text: &str) -> Option<String> {
 const DETAIL_MAX_CHARS: usize = 80;
 
 /// Wall clock as unix ms (0 if the clock is somehow before the epoch).
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -542,7 +542,7 @@ fn week_parenthetical(raw: &str) -> Option<&str> {
 
 /// Stable slug of the CLI's ORIGINAL label (`current-week-all-models`), so the key survives a
 /// change to our display wording.
-fn slugify(raw: &str) -> String {
+pub(crate) fn slugify(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.trim().to_lowercase().chars() {
         if ch.is_alphanumeric() {
@@ -556,7 +556,7 @@ fn slugify(raw: &str) -> String {
 
 /// Keep keys unique (React needs that) without changing the first one: a second row
 /// slugging to the same value becomes `<key>-2`, then `-3`, …
-fn unique_key(base: &str, existing: &[UsageWindow]) -> String {
+pub(crate) fn unique_key(base: &str, existing: &[UsageWindow]) -> String {
     let base = if base.is_empty() { "window" } else { base };
     if !existing.iter().any(|w| w.key == base) {
         return base.to_string();
@@ -599,7 +599,7 @@ fn div_floor(a: i64, b: i64) -> i64 {
 
 /// Days since 1970-01-01 for a proleptic-Gregorian date (Howard Hinnant's
 /// `days_from_civil`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400; // [0, 399]

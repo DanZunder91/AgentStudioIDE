@@ -6,7 +6,10 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import App from "../App";
+import { useAppStore } from "../app/store";
+import { USAGE_FOOTER_STYLES } from "../features/usage/usageFooterStyle";
 import {
+  CANNED_AGY_USAGE,
   CANNED_USAGE,
   installE2EHarness,
   resetE2E,
@@ -86,7 +89,7 @@ describe("usage strip — real browser geometry", () => {
     // Labels + percentages come from the command, in its order.
     for (const [i, w] of CANNED_USAGE.windows.entries()) {
       expect(rows[i]).toHaveTextContent(w.label);
-      expect(rows[i]).toHaveTextContent(`${w.usedPct}% used`);
+      expect(rows[i]).toHaveTextContent(`${w.usedPct}%`);
     }
 
     // The fixture straddles all three bands (41 / 62 / 96), so this proves the
@@ -100,5 +103,77 @@ describe("usage strip — real browser geometry", () => {
       .getAllByTestId("usage-chip")
       .map((c) => getComputedStyle(c).color);
     expect(new Set(colours).size).toBe(3);
+  });
+
+  it("with AGY not installed, the footer is the one-agent list", async () => {
+    render(<App />);
+    await screen.findByTestId("app-shell");
+    await settle();
+    expect(await screen.findByTestId("usage-panel")).toHaveAttribute("data-layout", "single");
+    expect(screen.queryAllByTestId("usage-provider")).toEqual([]);
+  });
+
+  describe.each(USAGE_FOOTER_STYLES)("Claude + AGY, %s layout", (style) => {
+    async function mountBoth(): Promise<{ rail: HTMLElement; panel: HTMLElement }> {
+      h.ipc.handle("agy_usage", () => CANNED_AGY_USAGE);
+      useAppStore.setState((s) => {
+        s.usageFooterStyle = style;
+      });
+      render(<App />);
+      await screen.findByTestId("app-shell");
+      await settle();
+      const panel = await screen.findByTestId("usage-panel");
+      await expect.poll(() => panel.getAttribute("data-layout")).toBe(style);
+      return { rail: screen.getByTestId("left-rail"), panel };
+    }
+
+    it("stays pinned to the rail bottom and never overflows it sideways", async () => {
+      const { rail, panel } = await mountBoth();
+      const railBox = rail.getBoundingClientRect();
+      const panelBox = panel.getBoundingClientRect();
+      expect(Math.abs(railBox.bottom - panelBox.bottom)).toBeLessThanOrEqual(1);
+      expect(rail.scrollWidth).toBeLessThanOrEqual(rail.clientWidth);
+      expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+
+      const boxes = [
+        ...screen.queryAllByTestId("usage-row"),
+        ...screen.queryAllByTestId("usage-summary"),
+        ...screen.queryAllByTestId("usage-tab"),
+        ...screen.queryAllByTestId("usage-chip"),
+      ];
+      expect(boxes.length).toBeGreaterThan(0);
+      for (const el of boxes) {
+        const box = el.getBoundingClientRect();
+        expect(box.left).toBeGreaterThanOrEqual(railBox.left - 1);
+        expect(box.right).toBeLessThanOrEqual(railBox.right + 1);
+      }
+    });
+
+    it("shows both agents, each in its own runtime colour", async () => {
+      await mountBoth();
+      const dots = [...document.querySelectorAll<HTMLElement>(".usage__dot")];
+      const byProvider = new Map(dots.map((d) => [d.dataset.provider, getComputedStyle(d).backgroundColor]));
+      expect([...byProvider.keys()].sort()).toEqual(["agy", "claude"]);
+      expect(byProvider.get("agy")).not.toBe(byProvider.get("claude"));
+    });
+  });
+
+  it("Bars: each fill is as wide as its use, measured in real pixels", async () => {
+    h.ipc.handle("agy_usage", () => CANNED_AGY_USAGE);
+    useAppStore.setState((s) => {
+      s.usageFooterStyle = "bars";
+    });
+    render(<App />);
+    await screen.findByTestId("app-shell");
+    await settle();
+    await expect.poll(() => screen.queryAllByTestId("usage-bar").length).toBe(7);
+
+    const bars = screen.getAllByTestId("usage-bar");
+    const ratios = bars.map((b) => {
+      const fill = b.querySelector(".usage__bar-fill") as HTMLElement;
+      return fill.getBoundingClientRect().width / b.getBoundingClientRect().width;
+    });
+    const expected = [...CANNED_USAGE.windows, ...CANNED_AGY_USAGE.windows].map((w) => w.usedPct / 100);
+    ratios.forEach((r, i) => expect(r).toBeCloseTo(expected[i], 1));
   });
 });

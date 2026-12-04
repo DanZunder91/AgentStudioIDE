@@ -111,22 +111,88 @@ export function parseUsageError(raw: unknown): UsageErrorCode {
   return parseWireCode(raw, KNOWN_CODES, "unknown");
 }
 
+/** Which CLI a sentence is about: the fix differs, the failure classes do not. */
+export type UsageCli = "claude" | "agy";
+
+const SIGN_IN: Record<UsageCli, string> = {
+  claude: "run claude auth login in a terminal",
+  agy: "run agy in a terminal and sign in",
+};
+
+const SEE_IT: Record<UsageCli, string> = {
+  claude: 'run claude "/usage" in a terminal',
+  agy: "run agy usage in a terminal",
+};
+
 /** One short TRUE sentence per code. The CLI is the whole data path, so none mentions a network,
  * API or keychain; none blames the user or invents a cause. `cli-missing` says "couldn't be found":
  * GUI apps get a minimal PATH. No `default`, so a new code fails `tsc` here. */
-export function describeUsageError(code: UsageErrorCode): string {
+export function describeUsageError(code: UsageErrorCode, cli: UsageCli = "claude"): string {
   switch (code) {
     case "cli-missing":
-      return "Couldn't find the claude CLI — install it, or make sure it is on the PATH this app sees, then retry.";
+      return `Couldn't find the ${cli} CLI — install it, or make sure it is on the PATH this app sees, then retry.`;
     case "not-signed-in":
-      return "The claude CLI is signed out — run claude auth login in a terminal, then retry.";
+      return `The ${cli} CLI is signed out — ${SIGN_IN[cli]}, then retry.`;
     case "cli-failed":
-      return "The claude CLI ran but exited with an error — retry, or run claude \"/usage\" in a terminal to see what it reports.";
+      return `The ${cli} CLI ran but exited with an error — retry, or ${SEE_IT[cli]} to see what it reports.`;
     case "timeout":
-      return "The claude CLI did not answer in time — retry in a moment.";
+      return `The ${cli} CLI did not answer in time — retry in a moment.`;
     case "parse":
-      return "The claude CLI answered, but its output was not in a format this panel can read — its wording has probably changed, so retrying will not help.";
+      return `The ${cli} CLI answered, but its output was not in a format this panel can read — its wording has probably changed, so retrying will not help.`;
     case "unknown":
       return "The usage read failed for an unrecognized reason — retrying may help.";
   }
+}
+
+/** Neither agent CLI was found: the footer has nothing to show and says so once. */
+export const NO_AGENT_CLI =
+  "Couldn't find the claude or agy CLI — install one, or make sure it is on the PATH this app sees, then retry.";
+
+/** Which limit a window is, from its key: Claude's `current-session` / `current-week-*`, AGY's
+ * `<group>-5h` / `<group>-week`. `null` for a window neither shape names. */
+export type UsagePeriod = "5h" | "week";
+
+export function usagePeriod(key: string): UsagePeriod | null {
+  const k = key.toLowerCase();
+  if (k.includes("session") || k.includes("five") || /(^|[-_])5h($|[-_])/.test(k)) return "5h";
+  if (k.includes("week") || k.includes("seven")) return "week";
+  return null;
+}
+
+/** The highest use among `windows` (of one period, when given); `null` when none match. */
+export function peakPct(
+  windows: readonly { key: string; usedPct: number }[],
+  period?: UsagePeriod,
+): number | null {
+  let peak: number | null = null;
+  for (const w of windows) {
+    if (period !== undefined && usagePeriod(w.key) !== period) continue;
+    const pct = clampPct(w.usedPct);
+    if (peak === null || pct > peak) peak = pct;
+  }
+  return peak;
+}
+
+/** True once a window shows as 100%: the moment its reset time matters more than its number. */
+export function isExhausted(usedPct: number): boolean {
+  return Math.round(clampPct(usedPct)) >= 100;
+}
+
+/** The compact reset beside a full window: "resets 1h 7m", "resets 34m", "resets now", or
+ * "resets Sun 11:00 AM" past a day. Same truncation and `""` cases as {@link formatResetsAt}. */
+export function formatResetsShort(resetsAtMs: number | null, nowMs: number): string {
+  if (resetsAtMs === null) return "";
+  if (!Number.isFinite(resetsAtMs) || !Number.isFinite(nowMs)) return "";
+
+  const remaining = resetsAtMs - nowMs;
+  if (remaining < MINUTE_MS) return "resets now";
+  if (remaining < HOUR_MS) return `resets ${Math.floor(remaining / MINUTE_MS)}m`;
+  if (remaining < DAY_MS) {
+    const hours = Math.floor(remaining / HOUR_MS);
+    const minutes = Math.floor((remaining % HOUR_MS) / MINUTE_MS);
+    return minutes === 0 ? `resets ${hours}h` : `resets ${hours}h ${minutes}m`;
+  }
+  const at = new Date(resetsAtMs);
+  if (Number.isNaN(at.getTime())) return "";
+  return `resets ${WEEKDAYS[at.getDay()]} ${formatClock(at)}`;
 }

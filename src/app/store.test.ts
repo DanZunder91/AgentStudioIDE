@@ -5913,3 +5913,54 @@ describe("rail group style (Settings → Interface)", () => {
     expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
   });
 });
+
+describe("usage footer style (Settings → Interface → Usage)", () => {
+  const ws = () => useAppStore.getState().workspaceActions;
+  const savedStyle = () => {
+    const calls = layoutPrefsIpc.saveLayoutPrefs.mock.calls;
+    expect(calls.length, "saveLayoutPrefs should have run").toBeGreaterThan(0);
+    return (calls[calls.length - 1][0] as { usageFooterStyle?: string }).usageFooterStyle;
+  };
+  const prefsWith = (usageFooterStyle: unknown) =>
+    ({ folderOrder: [], collapsedFolders: [], collapsedRoots: [], usageFooterStyle }) as Parameters<
+      ReturnType<typeof ws>["applyLayoutPrefs"]
+    >[0];
+
+  beforeEach(() => {
+    useAppStore.setState((s) => {
+      s.usageFooterStyle = "summary";
+    });
+    layoutPrefsIpc.saveLayoutPrefs.mockClear();
+  });
+
+  it("setUsageFooterStyle sets the style and persists it in the prefs blob", () => {
+    ws().setUsageFooterStyle("bars");
+    expect(useAppStore.getState().usageFooterStyle).toBe("bars");
+    expect(savedStyle()).toBe("bars");
+
+    ws().setUsageFooterStyle("summary");
+    expect(savedStyle()).toBe("summary");
+  });
+
+  it("boot hydration seeds the style from the persisted prefs", () => {
+    ws().applyLayoutPrefs(prefsWith("tabs"));
+    expect(useAppStore.getState().usageFooterStyle).toBe("tabs");
+  });
+
+  it("boot hydration reads a missing, null or unknown style as Summary", () => {
+    for (const persisted of [undefined, null, "matrix", 42]) {
+      useAppStore.setState((s) => {
+        s.usageFooterStyle = "stacked";
+      });
+      ws().applyLayoutPrefs(prefsWith(persisted));
+      expect(useAppStore.getState().usageFooterStyle, `persisted ${String(persisted)}`).toBe(
+        "summary",
+      );
+    }
+  });
+
+  it("hydration does not write the prefs file back", () => {
+    ws().applyLayoutPrefs(prefsWith("tabs"));
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+  });
+});
