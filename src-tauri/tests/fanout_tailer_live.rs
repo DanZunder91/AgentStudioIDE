@@ -109,7 +109,9 @@ async fn the_tailer_loop_reconstructs_the_real_tree_from_disk() {
         Some("agent07"),
         "depth-2 edge wrong via the live loop"
     );
-    assert_eq!(grandchild.runtime, "claude-code");
+    // Sub-agents inherit their parent's runtime (here the stub adapter; "claude-code"
+    // in production when the root runs under ClaudeAdapter).
+    assert_eq!(grandchild.runtime, "stub-runtime");
 
     // A depth-1 sub-agent parents to the ad-hoc root (== the terminal id).
     let child = snap

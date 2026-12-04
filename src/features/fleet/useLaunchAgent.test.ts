@@ -96,4 +96,31 @@ describe("useLaunchAgent — resume", () => {
 
     expect(terminal.configureTerminal).toHaveBeenCalledTimes(1);
   });
+
+  it("forwards an explicit runtime to createAgent and configureTerminal", () => {
+    const launch = launcher();
+
+    const agentId = launch("/w/gazelle", { runtime: "agy" });
+
+    expect(state().agents[agentId]?.runtime).toBe("agy");
+    expect(terminal.configureTerminal).toHaveBeenCalledWith(agentId, {
+      cwd: "/w/gazelle",
+      agentId,
+      runtime: "agy",
+    });
+  });
+
+  it("falls back to store.defaultAgentRuntime when runtime is omitted", () => {
+    state().workspaceActions.setDefaultAgentRuntime("agy");
+    const launch = launcher();
+
+    const agentId = launch("/w/gazelle");
+
+    expect(state().agents[agentId]?.runtime).toBe("agy");
+    expect(terminal.configureTerminal).toHaveBeenCalledWith(agentId, {
+      cwd: "/w/gazelle",
+      agentId,
+      runtime: "agy",
+    });
+  });
 });

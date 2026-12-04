@@ -17,6 +17,8 @@ import { useHomeDir } from "../../lib/homeDir";
 import { tildeHome } from "../../lib/paths";
 import { AgentStatusPill } from "./AgentStatusPill";
 import { restoredMarkerCopy } from "./restoredMarker";
+import { RuntimeIcon } from "./RuntimeIcon";
+import { DEFAULT_AGENT_RUNTIME, runtimeMeta } from "./runtimes";
 import { useResumeAgent } from "./useResumeAgent";
 import "./fleet.css";
 
@@ -106,10 +108,11 @@ function AgentRowImpl({
   // branch), so the drag handlers can pass it to `agentCwdType` without a fallback.
   const cwd = useAppStore((s) => s.agents[agentId]?.cwd ?? "");
   const unread = useAppStore((s) => s.agents[agentId]?.unread ?? 0);
-  // `kind` + `pinned` join the scalar subscriptions (one field each — never the
-  // node; see the header's 100%-CPU note).
+  // `kind`, `pinned`, and `runtime` join the scalar subscriptions (one field
+  // each — never the node; see the header's 100%-CPU note).
   const kind = useAppStore((s) => s.agents[agentId]?.kind);
   const pinned = useAppStore((s) => s.agents[agentId]?.pinned ?? false);
+  const runtime = useAppStore((s) => s.agents[agentId]?.runtime ?? DEFAULT_AGENT_RUNTIME);
   // The "Resumed after restart" marker (open_agents.rs). The marker object is set once
   // at boot and replaced, never mutated, so selecting it compares by reference like a
   // scalar; `error` is the reason a dormant agent was not reopened.
@@ -153,6 +156,7 @@ function AgentRowImpl({
   // orphaned sub-agent sits at depth 0 until its parent arrives.
   const isRoot = depth === 0 && kind === "orchestrator";
   const finishedRoot = isRoot && (status === "done" || status === "error");
+  const canResume = finishedRoot && (runtimeMeta(runtime)?.supportsResume ?? false);
   const restoredCopy = restored ? restoredMarkerCopy(restored, error) : null;
 
   // ── drag-to-reorder (root rows only) ──────────────────────────────────────
@@ -268,12 +272,14 @@ function AgentRowImpl({
             </button>
           )}
         </span>
-        {/* The fan-out connector ("↳ explore-codebase").
-            A sub-agent reads as descended-from, not just indented. */}
-        {depth > 0 && (
+        {/* The fan-out connector ("↳ explore-codebase") for sub-agents;
+            root rows show the runtime glyph (Claude / AGY) right before the title. */}
+        {depth > 0 ? (
           <span className="fleet-row__connector" aria-hidden="true">
             ↳
           </span>
+        ) : (
+          <RuntimeIcon runtime={runtime} size={13} />
         )}
         {editing ? (
           <InlineEditInput
@@ -334,8 +340,9 @@ function AgentRowImpl({
             <PinIcon size={12} filled={pinned} />
           </button>
         )}
-        {/* Only on finished roots: a live session is never resumed twice. Not a selection. */}
-        {finishedRoot && (
+        {/* Only on finished roots whose runtime supports resume: a live session is never resumed
+            twice. Not a selection. */}
+        {canResume && (
           <button
             type="button"
             className="fleet-row__resume"
@@ -400,7 +407,7 @@ function AgentRowImpl({
           ariaLabel={`Actions for agent ${displayName}`}
           onClose={() => setMenu(null)}
           items={[
-            ...(finishedRoot
+            ...(canResume
               ? [{ label: "Resume conversation", onSelect: () => void resumeAgent(agentId, cwd) }]
               : []),
             {

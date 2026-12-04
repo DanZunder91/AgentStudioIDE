@@ -2,6 +2,7 @@
 //! [`claude`] is the only Claude-specific code in the core.
 
 pub mod adapter;
+pub mod agy;
 pub mod claude;
 pub mod fanout;
 pub mod hook;

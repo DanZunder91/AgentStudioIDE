@@ -14,6 +14,8 @@
   --accent: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --green: #3fb950;
+  --runtime-claude: #d97757;
+  --runtime-agy: #5b9bff;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 }
@@ -244,3 +246,15 @@ body.is-panning * {
 .tree__row--dir { color: var(--text); }
 .tree__row--file { color: var(--text-dim); }
 .tree__row--indent { padding-left: 22px; }
+
+/* Runtime brand icons — shared by LeftRail, TabBar, RuntimePickerMenu, and SettingsMenu. */
+.runtime-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.runtime-icon--claude { color: var(--runtime-claude); }
+.runtime-icon--agy { color: var(--runtime-agy); }
+.runtime-icon--unknown { color: var(--text-dim); }

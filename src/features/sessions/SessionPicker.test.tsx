@@ -171,7 +171,7 @@ describe("SessionPicker — recover", () => {
     fireEvent.doubleClick(row);
 
     expect(launch).toHaveBeenCalledTimes(1);
-    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-42" });
+    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-42", runtime: "claude-code" });
     // Transient in-flight cue on the row; the picker itself stays open.
     expect(row).toHaveClass("session-row--recovering");
     expect(screen.getByText("Recovering…")).toBeInTheDocument();
@@ -185,7 +185,7 @@ describe("SessionPicker — recover", () => {
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
 
-    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-kb" });
+    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-kb", runtime: "claude-code" });
   });
 
   it("other keys do nothing", async () => {
@@ -226,7 +226,7 @@ describe("SessionPicker — recover", () => {
     fireEvent.doubleClick(second); // a different row too
 
     expect(launch).toHaveBeenCalledTimes(1);
-    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-1" });
+    expect(launch).toHaveBeenCalledWith(CWD, { resumeSessionId: "s-1", runtime: "claude-code" });
   });
 
   it("the in-flight cue clears after RECOVERING_MS, allowing another recover", async () => {

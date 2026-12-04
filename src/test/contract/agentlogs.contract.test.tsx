@@ -141,8 +141,8 @@ describe("every golden line renders as the user sees it", () => {
       [1, "sh · proj", "", "terminal opened · sh in /work/proj"],
       [7, "sh · proj", "", "terminal exited (code 3)"],
       [8, "sh · proj (2)", "", "terminal opened · sh in /work/proj"],
-      [9, "stub · proj", "", "agent started · stub-runtime in /work/proj"],
-      [10, "stub · proj", "", "agent session ended"],
+      [9, "proj-agent-001 · proj", "", "agent started · stub-runtime in /work/proj"],
+      [10, "proj-agent-001 · proj", "", "agent session ended"],
       [11, "sh · proj (2)", "", "terminal closed"],
       [25, "gazelle", "service", "background task started · gazelle (bgen1a2b3)"],
       [26, "tail", "service", "background task started · tail (bmon4c5d6)"],
@@ -303,7 +303,7 @@ describe("the Sources sidebar over the real lines", () => {
       "terminal ○ sh · proj 7 !1", // opened → 5 output lines → exited (3)
       "agent ● claude · proj 9 !1", // tool calls, no lifecycle line → an agent at work; the 404 is its error
       "agent ● sublog01 4",
-      "agent ○ stub · proj 2", // agent started → session ended
+      "agent ○ proj-agent-001 · proj 2", // agent started → session ended
     ]);
     expect(screen.getByTestId("alog-src-all")).toHaveTextContent("All31");
   });
@@ -315,7 +315,7 @@ describe("the Sources sidebar over the real lines", () => {
     expect(title("gazelle · bg")).toContain("cd /work/gazelle && RUST_LOG=info ./target/debug/gazelle serve");
     expect(title("sh · proj")).toMatch(/Terminal, stopped .+ — exited \(code 3\)\n/);
     expect(title("sh · proj (2)")).toMatch(/Terminal, stopped .+ — closed\n/);
-    expect(title("stub · proj")).toMatch(/Agent, stopped .+ — session ended\n/);
+    expect(title("proj-agent-001 · proj")).toMatch(/Agent, stopped .+ — session ended\n/);
     expect(title("tail · bg")).toMatch(/^tail · Service, running — started /);
   });
 
@@ -336,7 +336,7 @@ describe("the Sources sidebar over the real lines", () => {
       ["sh · proj", "sh · proj", null, false],
       ["claude · proj", "claude · proj", null, false],
       ["sublog01", "sublog01", null, false],
-      ["stub · proj", "stub · proj", null, false],
+      ["proj-agent-001 · proj", "proj-agent-001 · proj", null, false],
     ]);
     // The toolbar picker: the same groups in the same order, the same display names.
     fireEvent.click(screen.getByRole("button", { name: "Filter by source" }));
@@ -348,7 +348,7 @@ describe("the Sources sidebar over the real lines", () => {
       "sh · projTerminalsOnly",
       "claude · projAgentsOnly",
       "sublog01AgentsOnly",
-      "stub · projAgentsOnly",
+      "proj-agent-001 · projAgentsOnly",
     ]);
   });
 
@@ -442,9 +442,9 @@ describe("the Sources sidebar over the real lines", () => {
     fireEvent.change(screen.getByLabelText("Filter log lines"), { target: { value: "work/proj" } });
     const matches = () =>
       screen.getAllByTestId("alog-src-row").map((c) => `${c.dataset.source} ${c.querySelector('[data-testid="alog-src-matches"]')?.textContent}`);
-    // sh · proj and sh · proj (2): one `terminal opened · sh in /work/proj` each; stub · proj: `agent started … in /work/proj`;
+    // sh · proj and sh · proj (2): one `terminal opened · sh in /work/proj` each; proj-agent-001 · proj: `agent started … in /work/proj`;
     // claude · proj: Read (14) + its result's detail (15); sublog01: Edit (23) + its result's detail (24).
-    expect(matches()).toEqual(["tail · bg 0", "gazelle · bg 0", "sh · proj (2) 1", "sh · proj 1", "claude · proj 2", "sublog01 2", "stub · proj 1"]);
+    expect(matches()).toEqual(["tail · bg 0", "gazelle · bg 0", "sh · proj (2) 1", "sh · proj 1", "claude · proj 2", "sublog01 2", "proj-agent-001 · proj 1"]);
   });
 });
 

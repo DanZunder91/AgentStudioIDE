@@ -73,6 +73,8 @@ describe("store boot defaults (pristine module registry)", () => {
     expect(boot.focusFollowsAgent).toBe(false);
     // Framed card until the user picks another style in Settings → Interface.
     expect(boot.railGroupStyle).toBe("card");
+    // Claude Code until the user picks another runtime in Settings.
+    expect(boot.defaultAgentRuntime).toBe("claude-code");
   });
 
   it("editors + LSP: nothing open, nothing hinted, no references panel", () => {

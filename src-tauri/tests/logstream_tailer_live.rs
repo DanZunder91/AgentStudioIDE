@@ -176,7 +176,7 @@ async fn live_tool_calls_of_a_root_and_its_subagent_reach_the_log_labelled() {
         Some(term.as_str()),
         "a root's call is the root's"
     );
-    assert_eq!(bash.source, "claude · gazelle");
+    assert_eq!(bash.source, "gazelle-agent-001 · gazelle");
     assert_eq!(bash.terminal_id.as_deref(), Some(term.as_str()));
 
     let read = wait_for_line(&hub, "the sub-agent's Read call", |l| {

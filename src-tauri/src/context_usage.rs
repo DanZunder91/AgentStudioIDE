@@ -52,7 +52,16 @@ pub async fn context_usage(
         .describe_pinnable(agent_id)
         .await?
         .ok_or_else(|| "bad-session: not a live root agent".to_string())?;
+    ensure_claude_runtime(&info.runtime)?;
     read_context(info.session_id, info.cwd).await
+}
+
+/// Reject non-Claude runtimes before invoking `claude -p --resume … "/context"`.
+fn ensure_claude_runtime(runtime: &str) -> Result<(), String> {
+    if runtime != crate::agent::claude::RUNTIME_ID {
+        return Err("bad-session: context usage is only available for Claude sessions".to_string());
+    }
+    Ok(())
 }
 
 /// Ask the CLI for `session_id`'s breakdown, run in `cwd`. Both inputs are validated
@@ -359,6 +368,22 @@ mod tests {
         let after = std::fs::metadata(&path).unwrap();
         assert_eq!(before.len(), after.len(), "the transcript grew");
         assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    }
+
+    #[test]
+    fn ensure_claude_runtime_rejects_non_claude_runtimes() {
+        assert_eq!(
+            ensure_claude_runtime(crate::agent::claude::RUNTIME_ID),
+            Ok(())
+        );
+        assert_eq!(
+            ensure_claude_runtime(crate::agent::agy::RUNTIME_ID),
+            Err("bad-session: context usage is only available for Claude sessions".to_string())
+        );
+        assert_eq!(
+            ensure_claude_runtime("other"),
+            Err("bad-session: context usage is only available for Claude sessions".to_string())
+        );
     }
 
     #[tokio::test]

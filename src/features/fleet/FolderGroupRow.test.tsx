@@ -143,15 +143,25 @@ describe("FolderGroupRow", () => {
     expect(state().collapsedFolders.has("/w/gazelle")).toBe(true);
   });
 
-  it("the per-folder + launches an agent IN that folder and records it recent", async () => {
+  it("the per-folder + opens the runtime picker and launches the chosen runtime IN that folder", async () => {
     const user = userEvent.setup();
     renderFolder({ path: "/w/gazelle", name: "gazelle" });
 
-    await user.click(screen.getByRole("button", { name: "New agent in gazelle" }));
+    const addBtn = screen.getByRole("button", { name: "New agent in gazelle" });
+    expect(addBtn).toHaveAttribute("aria-haspopup", "menu");
+    expect(addBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(addBtn);
+    expect(addBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "Choose agent runtime in gazelle" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: /AGY/ }));
+    expect(addBtn).toHaveAttribute("aria-expanded", "false");
 
     const agentId = state().rootAgentIds[0];
     expect(agentId).toBeDefined();
     expect(state().agents[agentId].cwd).toBe("/w/gazelle");
+    expect(state().agents[agentId].runtime).toBe("agy");
     expect(state().recentProjects[0]).toBe("/w/gazelle");
     expect(fleetIpc.pushRecentProject).toHaveBeenCalledWith("/w/gazelle");
   });
@@ -162,10 +172,24 @@ describe("FolderGroupRow", () => {
     renderFolder({ path: "/w/gazelle", name: "gazelle" });
 
     await user.click(screen.getByRole("button", { name: "New agent in gazelle" }));
+    await user.click(screen.getByRole("menuitem", { name: /Claude/ }));
 
     // The agent is created regardless — the recents push is best-effort.
     expect(state().rootAgentIds).toHaveLength(1);
     expect(state().agents[state().rootAgentIds[0]].cwd).toBe("/w/gazelle");
+    expect(state().agents[state().rootAgentIds[0]].runtime).toBe("claude-code");
+  });
+
+  it("clicking + again or pressing Escape closes the per-folder picker without launching", async () => {
+    const user = userEvent.setup();
+    renderFolder({ path: "/w/gazelle", name: "gazelle" });
+    const addBtn = screen.getByRole("button", { name: "New agent in gazelle" });
+
+    await user.click(addBtn);
+    expect(screen.getByTestId("runtime-picker-menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("runtime-picker-menu")).not.toBeInTheDocument();
+    expect(state().rootAgentIds).toHaveLength(0);
   });
 
   it("omits the stats line when there is nothing to summarize", () => {

@@ -144,7 +144,14 @@ pub fn run() {
 
             // Bind the ad-hoc-detection listener FIRST: every PTY gets its URL + token.
             // If binding fails, the app runs without ad-hoc `claude` detection.
-            let adapters = || vec![Arc::new(agent::claude::ClaudeAdapter::new()) as _];
+            let adapters = || {
+                vec![
+                    Arc::new(agent::claude::ClaudeAdapter::new())
+                        as Arc<dyn agent::adapter::AgentAdapter>,
+                    Arc::new(agent::agy::AgyAdapter::new())
+                        as Arc<dyn agent::adapter::AgentAdapter>,
+                ]
+            };
             // The Agent Logs hub: every PTY's pump
             // taps into it, and the fan-out tailers feed it tool calls.
             let logs =

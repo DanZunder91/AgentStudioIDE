@@ -7,11 +7,14 @@ import { useAppStore } from "../../app/store";
 import { asTerminalId, type AgentId } from "../../app/types";
 import { configureTerminal, type TerminalSpawnOptions } from "../terminal";
 import { pushRecentProject } from "./fleetIpc";
+import type { AgentRuntimeId } from "./runtimes";
 
 /** Optional launch modifiers. Plain launches pass nothing. */
 export interface LaunchAgentOptions {
   /** Resume this Claude session; reaches `agent_spawn` via `SpawnOptionsWithResume`. */
   resumeSessionId?: string;
+  /** Explicit agent runtime ("claude-code", "agy", …); defaults to `defaultAgentRuntime`. */
+  runtime?: AgentRuntimeId;
 }
 
 /** `configureTerminal` stores the key and `openAgentPty` forwards it to `spawnAgent`. Identical to
@@ -28,7 +31,7 @@ export function useLaunchAgent(): (cwd: string, opts?: LaunchAgentOptions) => Ag
       void pushRecentProject(cwd).catch(() => {
         // Persisting recents is a nicety; never block the launch on it.
       });
-      const agentId = createAgent({ cwd });
+      const agentId = createAgent({ cwd, runtime: opts?.runtime });
       const resumeSessionId = opts?.resumeSessionId;
       if (resumeSessionId) {
         // Merged into the options `createAgent` pre-registered (TerminalId = AgentId). Safe:

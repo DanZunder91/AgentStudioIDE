@@ -521,29 +521,66 @@ describe("LeftRail — launch controls", () => {
     expect(fleetIpc.pushRecentProject).toHaveBeenCalledWith("/w/gazelle");
   });
 
-  it("+ opens the folder picker → opens that folder as a project with an agent", async () => {
+  it("⚡ quick-launch tooltip names both the folder and default runtime, and launches with defaultAgentRuntime", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      state().workspaceActions.setWorkspaceRoot("/w/gazelle");
+      state().workspaceActions.setDefaultAgentRuntime("agy");
+    });
+    render(<LeftRail />);
+
+    const btn = quickLaunch();
+    expect(btn).toHaveAttribute("title", "Quick-launch an agent in gazelle · AGY");
+
+    await user.click(btn);
+    const agentId = state().rootAgentIds[0];
+    expect(state().agents[agentId].runtime).toBe("agy");
+  });
+
+  it("+ opens the runtime picker → choosing a runtime opens the folder picker and launches that runtime", async () => {
     const user = userEvent.setup();
     dialog.open.mockResolvedValue("/w/chosen");
     render(<LeftRail />);
 
-    await user.click(openProject());
+    const plusBtn = openProject();
+    expect(plusBtn).toHaveAttribute("aria-haspopup", "menu");
+    expect(plusBtn).toHaveAttribute("aria-expanded", "false");
 
+    await user.click(plusBtn);
+    expect(plusBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "Choose agent runtime for project folder" })).toBeInTheDocument();
+
+    // Clicking AGY closes the menu, opens the native folder dialog, and launches AGY.
+    await user.click(screen.getByRole("menuitem", { name: /AGY/ }));
+
+    expect(plusBtn).toHaveAttribute("aria-expanded", "false");
     expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false });
-    // The chosen folder becomes the workspace root AND gets a first agent.
+    // The chosen folder becomes the workspace root AND gets a first agent of the chosen runtime.
     expect(state().workspaceRoot).toBe("/w/chosen");
     const agentId = state().rootAgentIds[0];
     expect(agentId).toBeDefined();
     expect(state().agents[agentId].cwd).toBe("/w/chosen");
+    expect(state().agents[agentId].runtime).toBe("agy");
     expect(state().recentProjects[0]).toBe("/w/chosen");
   });
 
-  it("+ cancelled (null) launches nothing", async () => {
+  it("+ cancelled (null) launches nothing, and Escape closes the picker without opening dialog", async () => {
     const user = userEvent.setup();
     dialog.open.mockResolvedValue(null);
     render(<LeftRail />);
 
+    // Open then Escape closes cleanly.
     await user.click(openProject());
+    expect(screen.getByTestId("runtime-picker-menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("runtime-picker-menu")).not.toBeInTheDocument();
+    expect(dialog.open).not.toHaveBeenCalled();
 
+    // Pick Claude then cancel native dialog → launches nothing.
+    await user.click(openProject());
+    await user.click(screen.getByRole("menuitem", { name: /Claude/ }));
+
+    expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false });
     expect(state().rootAgentIds).toHaveLength(0);
     expect(state().workspaceRoot).toBeNull();
   });

@@ -2532,36 +2532,38 @@ describe("rebuildTerminalTabs (reattach after webview reload)", () => {
     expect(state().selection.selectedAgentId).toBe(agentId);
   });
 
-  /* An agent's tab title across a restart must stay its folder name, as its row shows. Asserted
-   * against the literal folder name, never the store's own helper. */
+  /* An agent's TAB TITLE across a restart: both spawn (`createAgent` → `nextAgentTitle`) and
+   * restore (Rust's canonical `meta.title`) use `<folder>-agent-001`, keeping row and tab identical. */
   const tabOfAgent = (agentId: string) =>
     Object.values(state().tabs).find((t) => t.ref.kind === "agent-terminal" && t.ref.agentId === agentId);
 
-  it("gives a restored agent's tab the name it wore when it was spawned — its folder, never Rust's 'claude'", () => {
+  it("gives a restored agent's tab the canonical sequential name it wore when spawned", () => {
     // Side 1 — the spawn. Every launch surface (⚡, New agent, Recover, ↻ Resume) is createAgent.
     const agentId = useAppStore.getState().agentActions.createAgent({ cwd: "/repo/e2e/fixtures/workspace" });
-    expect(tabOfAgent(agentId)?.title).toBe("workspace");
+    expect(tabOfAgent(agentId)?.title).toBe("workspace-agent-001");
 
     // The app quits: the JS heap goes, the agent comes back under the same id (open_agents.rs),
-    // and Rust describes its terminal with the ADAPTER's name — the row's word, not the tab's.
+    // and Rust describes its terminal with the same canonical `<folder>-agent-001` title.
     resetStore();
-    act().rebuildTerminalTabs([agentMeta(agentId, { title: "claude", cwd: "/repo/e2e/fixtures/workspace" })]);
+    act().rebuildTerminalTabs([
+      agentMeta(agentId, { title: "workspace-agent-001", cwd: "/repo/e2e/fixtures/workspace" }),
+    ]);
 
-    // Side 2 — the restore: the same name as before, not "claude".
-    expect(tabOfAgent(agentId)?.title).toBe("workspace");
+    // Side 2 — the restore: the exact same name as before.
+    expect(tabOfAgent(agentId)?.title).toBe("workspace-agent-001");
   });
 
-  it("says a dormant (ended) restored agent's folder too, marked ended", () => {
+  it("marks a dormant (ended) restored agent's title as ended", () => {
     act().rebuildTerminalTabs([
-      agentMeta("01J0GONE0000000000000000A", { title: "claude", cwd: "/w/gone/", status: "exited" }),
+      agentMeta("01J0GONE0000000000000000A", { title: "gone-agent-001", cwd: "/w/gone/", status: "exited" }),
     ]);
-    expect(tabOfAgent("01J0GONE0000000000000000A")?.title).toBe("gone · ended");
+    expect(tabOfAgent("01J0GONE0000000000000000A")?.title).toBe("gone-agent-001 · ended");
   });
 
   it("keeps the title a tab carries from another window (tear-off sends no cwd)", () => {
     // `handoff.ts` adoptOne: `{ title: <the tab's title over there>, cwd: "" }`.
-    act().rebuildTerminalTabs([agentMeta("01J0TORN0000000000000000A", { title: "gazelle", cwd: "" })]);
-    expect(tabOfAgent("01J0TORN0000000000000000A")?.title).toBe("gazelle");
+    act().rebuildTerminalTabs([agentMeta("01J0TORN0000000000000000A", { title: "gazelle-agent-001", cwd: "" })]);
+    expect(tabOfAgent("01J0TORN0000000000000000A")?.title).toBe("gazelle-agent-001");
   });
 
   it("leaves a plain shell's rebuilt title as Rust names it (its 'Terminal 3' was never on disk)", () => {

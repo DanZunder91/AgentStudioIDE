@@ -45,14 +45,17 @@ const state = () => useAppStore.getState();
 const fleet = () => useAppStore.getState().agentActions;
 const id = (s: string) => s as AgentId;
 
-const started = (agentId: string, over: Partial<{ title: string; branch: string; cwd: string }> = {}): AgentEvent => ({
+const started = (
+  agentId: string,
+  over: Partial<{ title: string; branch: string; cwd: string; runtime: string }> = {},
+): AgentEvent => ({
   t: "agent_started",
   agentId: id(agentId),
   parentId: null,
   title: over.title ?? agentId,
   cwd: over.cwd ?? "/w/gazelle",
   branch: over.branch ?? "trunk",
-  runtime: "claude-code",
+  runtime: over.runtime ?? "claude-code",
 });
 
 /** Render one row the way `<AgentTree>` does. */
@@ -989,6 +992,48 @@ describe("AgentRow — ↻ Resume on a finished root", () => {
     expect(items[0]).toBe("Resume conversation");
     await userEvent.click(screen.getByRole("menuitem", { name: "Resume conversation" }));
     expect(resume).toHaveBeenCalledWith("a3", "/w/x");
+  });
+
+  it("a finished AGY root shows NO Resume button and NO Resume menu item", () => {
+    fleet().applyAgentEvent(started("agy-1", { title: "gemini-task", runtime: "agy" }));
+    fleet().applyAgentEvent(exited("agy-1", 0));
+    renderRow("agy-1");
+
+    expect(screen.queryByRole("button", { name: /Resume conversation/ })).toBeNull();
+    fireEvent.contextMenu(row(), { clientX: 1, clientY: 1 });
+    expect(screen.queryByRole("menuitem", { name: "Resume conversation" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Recover session…" })).toBeInTheDocument();
+  });
+
+  it("a finished root with an unknown runtime also hides Resume cleanly", () => {
+    fleet().applyAgentEvent(started("unk-1", { title: "future", runtime: "future-cli" }));
+    fleet().applyAgentEvent(exited("unk-1", 0));
+    renderRow("unk-1");
+
+    expect(screen.queryByRole("button", { name: /Resume conversation/ })).toBeNull();
+    fireEvent.contextMenu(row(), { clientX: 1, clientY: 1 });
+    expect(screen.queryByRole("menuitem", { name: "Resume conversation" })).toBeNull();
+  });
+});
+
+describe("AgentRow — runtime icons", () => {
+  it("renders the Claude icon on a Claude root row and the AGY icon on an AGY root row", () => {
+    fleet().applyAgentEvent(started("c1", { title: "claude-run", runtime: "claude-code" }));
+    const { unmount } = renderRow("c1");
+    expect(row().querySelector('[data-icon="runtime-claude"]')).toBeInTheDocument();
+    expect(row().querySelector(".fleet-row__connector")).toBeNull();
+    unmount();
+
+    fleet().applyAgentEvent(started("g1", { title: "agy-run", runtime: "agy" }));
+    renderRow("g1");
+    expect(row().querySelector('[data-icon="runtime-agy"]')).toBeInTheDocument();
+  });
+
+  it("renders the ↳ connector (not a runtime icon) on child rows (depth > 0)", () => {
+    fleet().applyAgentEvent(started("kid", { title: "sub", runtime: "agy" }));
+    renderRow("kid", { depth: 1 });
+    expect(row().querySelector(".fleet-row__connector")).toBeInTheDocument();
+    expect(row().querySelector('[data-icon="runtime-agy"]')).toBeNull();
   });
 });
 

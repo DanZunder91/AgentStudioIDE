@@ -780,9 +780,15 @@ async fn an_agent_session_is_busy_and_a_bare_shell_is_not() {
     );
     assert_eq!(busy[0].id, agent_id, "the bound agent is the busy one");
     assert_eq!(busy[0].reason, BusyReason::Agent);
+    let cwd = temp_cwd();
+    let expected_folder = std::path::Path::new(&cwd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("temp_cwd has a folder name");
     assert_eq!(
-        busy[0].label, "stub",
-        "the label is the agent's title (the adapter's default here)"
+        busy[0].label,
+        format!("{expected_folder}-agent-001"),
+        "the label is the agent's title (folder-based default here)"
     );
 }
 

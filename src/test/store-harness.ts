@@ -11,6 +11,8 @@ import {
   useAppStore,
   type LayoutState,
 } from "../app/store";
+import { DEFAULT_RAIL_GROUP_STYLE } from "../features/fleet/railGroupStyle";
+import { DEFAULT_AGENT_RUNTIME } from "../features/fleet/runtimes";
 import type {
   LeafNode,
   PaneId,
@@ -41,6 +43,8 @@ export function resetStore(): void {
     // Reset so boot state is honest rather than laundered by `activeFilePath`'s selector.
     s.lastFilePath = null;
     s.workspaceRoot = null;
+    s.defaultAgentRuntime = DEFAULT_AGENT_RUNTIME;
+    s.railGroupStyle = DEFAULT_RAIL_GROUP_STYLE;
     s.recentProjects = [];
     s.browseRoots = [];
     s.editors = {};

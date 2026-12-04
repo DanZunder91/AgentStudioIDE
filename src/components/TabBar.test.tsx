@@ -225,7 +225,7 @@ describe("TabBar — 'Resumed after restart' on a restored agent's tab", () => {
       "Resumed after restart — same conversation. Agent Studio was closed while it was working — tell it to continue.",
     );
     // The tab still reads as the agent's name; the glyph only points at the row.
-    expect(screen.getByRole("tab")).toHaveAttribute("title", "gazelle");
+    expect(screen.getByRole("tab")).toHaveAttribute("title", "gazelle-agent-001");
 
     act(() => fleet().applyAgentEvent({ t: "status", agentId, status: "running" }));
     expect(within(screen.getByRole("tab")).queryByRole("img")).toBeNull();
@@ -462,7 +462,7 @@ describe("TabBar — rename", () => {
     renderTabBar();
 
     // Rename via the tab → writes to the AGENT (one name per agent).
-    await user.dblClick(screen.getByText("gazelle"));
+    await user.dblClick(screen.getByText("gazelle-agent-001"));
     await user.clear(titleInput());
     await user.type(titleInput(), "My Agent{Enter}");
     expect(state().agents[agentId].customTitle).toBe("My Agent");
@@ -518,5 +518,29 @@ describe("TabBar — rename", () => {
     expect(tabs()).toHaveLength(0);
     expect(state().agents[kid]).toBeDefined();
     expect(state().dismissedAgentIds).not.toContain(kid);
+  });
+});
+
+describe("TabBar — runtime icons on agent-terminal tabs", () => {
+  it("shows the Claude icon for a Claude agent tab and the AGY icon for an AGY agent tab", () => {
+    useAppStore.getState().agentActions.createAgent({ cwd: "/w/claude-proj", runtime: "claude-code" });
+    useAppStore.getState().agentActions.createAgent({ cwd: "/w/agy-proj", runtime: "agy" });
+    renderTabBar();
+
+    const [claudeTab, agyTab] = tabs();
+    expect(claudeTab.querySelector('[data-icon="runtime-claude"]')).toBeInTheDocument();
+    expect(agyTab.querySelector('[data-icon="runtime-agy"]')).toBeInTheDocument();
+  });
+
+  it("falls back to the generic terminal icon when an agent-terminal tab has no agent record", () => {
+    const agentId = useAppStore.getState().agentActions.createAgent({ cwd: "/w/orphan", runtime: "agy" });
+    act(() => {
+      useAppStore.setState((s) => {
+        delete s.agents[agentId];
+      });
+    });
+    renderTabBar();
+
+    expect(tabs()[0].querySelector('[data-icon="terminal"]')).toBeInTheDocument();
   });
 });

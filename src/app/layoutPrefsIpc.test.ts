@@ -17,6 +17,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      defaultAgentRuntime: "agy",
       collapsedApiFolders: ["f-1"],
     });
     await expect(loadLayoutPrefs()).resolves.toEqual({
@@ -24,6 +25,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      defaultAgentRuntime: "agy",
       railGroupStyle: null,
       collapsedApiFolders: ["f-1"],
       views: [],
@@ -39,6 +41,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: [],
       focusFollowsAgent: false,
+      defaultAgentRuntime: null,
       railGroupStyle: null,
       collapsedApiFolders: [],
       views: [],
@@ -58,6 +61,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: ["/a"],
       focusFollowsAgent: false,
+      defaultAgentRuntime: null,
       // …and one written before the project styles existed has no style (the store
       // reads null as the default, Framed card).
       railGroupStyle: null,
@@ -170,6 +174,16 @@ describe("saveLayoutPrefs", () => {
         },
       ],
       activeViewId: "v-1",
+    };
+    await saveLayoutPrefs(prefs);
+    expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
+  });
+
+  it("round-trips defaultAgentRuntime through the save blob", async () => {
+    invoke.mockResolvedValue(undefined);
+    const prefs = {
+      ...EMPTY_LAYOUT_PREFS,
+      defaultAgentRuntime: "agy",
     };
     await saveLayoutPrefs(prefs);
     expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });

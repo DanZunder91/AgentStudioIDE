@@ -56,7 +56,11 @@ async fn agent_spawn_returns_an_agent_terminal_and_streams_output() {
         "terminal must name its agent"
     );
     assert_eq!(meta.status, TerminalStatus::Live);
-    assert_eq!(meta.title, "stub");
+    let expected_folder = std::path::Path::new(&meta.cwd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("temp_cwd has a folder name");
+    assert_eq!(meta.title, format!("{expected_folder}-agent-001"));
 
     wait_for_output(&out, "agent-is-alive").await;
 }

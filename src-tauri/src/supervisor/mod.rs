@@ -906,6 +906,52 @@ fn open_plain_terminal(
     )
 }
 
+/// Leaf folder name from `cwd` for default root agent titles (`None` when empty or a drive root).
+fn folder_name_for_title(cwd: &str) -> Option<&str> {
+    let trimmed = cwd.trim_end_matches(['/', '\\']);
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("");
+    if base.is_empty() || base.ends_with(':') {
+        None
+    } else {
+        Some(base)
+    }
+}
+
+/// Prefix for auto-generated root agent titles in `cwd` (`"{folder}-agent-"` or `"agent-"`).
+fn agent_title_prefix(cwd: &str) -> String {
+    match folder_name_for_title(cwd) {
+        Some(name) => format!("{name}-agent-"),
+        None => "agent-".to_string(),
+    }
+}
+
+/// Next unused default root title for `cwd`: `"{folder}-agent-001"`, `"…-002"`, …
+/// (or `"agent-001"` when `cwd` has no folder name), picking the lowest free 1-based slot.
+fn next_agent_title(fleet: &Fleet, cwd: &str) -> String {
+    let prefix = agent_title_prefix(cwd);
+    let mut n: usize = 1;
+    loop {
+        let candidate = format!("{prefix}{n:03}");
+        let taken = fleet
+            .agents
+            .values()
+            .any(|rt| rt.node.parent_id.is_none() && rt.node.title == candidate);
+        if !taken {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// True when `title` matches the auto-generated default pattern (`"{folder}-agent-NNN"`
+/// or `"agent-NNN"`) for `cwd`.
+fn is_default_agent_title(title: &str, cwd: &str) -> bool {
+    let prefix = agent_title_prefix(cwd);
+    title
+        .strip_prefix(&prefix)
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `agent_spawn`: an agent terminal plus its forest node, built on the same [`open_terminal`]:
 /// an agent is a terminal whose argv an adapter chose.
 fn spawn_agent(
@@ -945,7 +991,7 @@ fn spawn_agent(
     // The agent's terminal shares the id space with plain terminals; the UI holds
     // both in one map.
     let terminal_id = spec.agent_id.clone();
-    let title = adapter.default_title().to_string();
+    let title = next_agent_title(fleet, &cwd);
     let branch = crate::git::current_branch(&cwd_path);
 
     let meta = open_terminal(
@@ -1485,15 +1531,19 @@ fn describe_pinnable(fleet: &Fleet, agent_id: &str) -> Option<PinnableAgent> {
     if rt.node.parent_id.is_some() || rt.node.kind != AgentKind::Orchestrator {
         return None;
     }
-    // A rename is preserved; the bare adapter default is not (nothing to restore).
+    // A rename is preserved; an untouched default title (whether the auto-generated
+    // `{folder}-agent-NNN` default or a legacy adapter default) is not.
     let default_title = fleet
         .adapter(&rt.node.runtime)
         .ok()
         .map(|a| a.default_title());
-    let custom_title = match default_title {
-        Some(dt) if rt.node.title == dt => None,
-        _ if rt.node.title.is_empty() => None,
-        _ => Some(rt.node.title.clone()),
+    let custom_title = if rt.node.title.is_empty()
+        || is_default_agent_title(&rt.node.title, &rt.node.cwd)
+        || default_title.is_some_and(|dt| rt.node.title == dt)
+    {
+        None
+    } else {
+        Some(rt.node.title.clone())
     };
     Some(PinnableAgent {
         agent_id: rt.node.id.clone(),
@@ -1588,10 +1638,7 @@ fn restore_agents(fleet: &mut Fleet, tx: &mpsc::Sender<SupervisorMsg>, agents: V
 /// restored; never dropped silently. It stays in `open-agents.json` until the user closes it.
 fn restore_dormant(fleet: &mut Fleet, agent: &OpenAgent, reason: String) {
     let id = agent.agent_id.clone();
-    let title = fleet
-        .adapter(&agent.runtime)
-        .map(|a| a.default_title().to_string())
-        .unwrap_or_else(|_| agent.runtime.clone());
+    let title = next_agent_title(fleet, &agent.cwd);
     // `pty: None` is how an exited terminal looks, so re-attach answers `exited` and busy checks
     // and dev-app discovery skip it; the pump and poller are already-finished tasks.
     let (pump_ctrl, _) = mpsc::channel::<PumpControl>(1);
@@ -1925,13 +1972,6 @@ fn create_adhoc_root(
     fleet.owned_sessions.insert(event.session_id.clone());
     sync_log_suppression(fleet, terminal_id);
 
-    // Title by the RUNTIME (adapter display title, else its id), not the shell's title; read
-    // before the mutable borrow of `terminals`.
-    let title = fleet
-        .adapter(runtime_id)
-        .map(|a| a.default_title().to_string())
-        .unwrap_or_else(|_| runtime_id.to_string());
-
     // Anchor to the payload's `cwd` (the user may have `cd`'d first), else the terminal's;
     // sync the terminal's meta to it so a re-attach snapshot is consistent.
     let cwd = match fleet.terminals.get_mut(terminal_id) {
@@ -1947,6 +1987,14 @@ fn create_adhoc_root(
         None => return,
     };
 
+    // Sequential ad-hoc runs share `terminal_id`: evict first so the old tailer aborts
+    // and sequential sessions reuse `001` cleanly.
+    evict_prev_root(&mut fleet.agents, terminal_id);
+
+    // Title the agent by its working folder + sequence number (`{folder}-agent-001`),
+    // not the promoted shell name ("zsh").
+    let title = next_agent_title(fleet, &cwd);
+
     // The runtime is the adapter that recognised the hook — never a hardcoded
     // constant. This is also what selects the fan-out tailer below.
     let runtime = runtime_id.to_string();
@@ -1956,7 +2004,7 @@ fn create_adhoc_root(
         id: terminal_id.clone(),
         parent_id: None,
         kind: AgentKind::Orchestrator,
-        // Titled by the runtime (e.g. "claude"), not the promoted shell name.
+        // Folder-based default title (e.g. "my-repo-agent-001"), not the promoted shell.
         title,
         // Born Idle: `SessionStart` means parked at the prompt; turn hooks drive it from here
         // (a Running default would stick on a session that never runs a turn).
@@ -1974,11 +2022,6 @@ fn create_adhoc_root(
     // hook reported and the runtime that recognised it (M3). Same pipeline as a
     // spawned root from here on.
     let tailer = start_fanout_tailer(fleet, tx, terminal_id, &event.session_id, runtime_id);
-
-    // Sequential ad-hoc `claude`s in one shell land here repeatedly under the same
-    // `terminal_id`. Abort the previous entry's tailer before overwriting it, or a
-    // detached (not cancelled) tokio handle would poll `~/.claude` forever.
-    evict_prev_root(&mut fleet.agents, terminal_id);
 
     fleet.agents.insert(
         terminal_id.clone(),
@@ -2189,6 +2232,11 @@ fn on_fanout_delta(fleet: &mut Fleet, delta: crate::agent::fanout::FanoutDelta) 
                     }
                 }
             }
+            let runtime = fleet
+                .agents
+                .get(&a.parent_id)
+                .map(|parent| parent.node.runtime.clone())
+                .unwrap_or_else(|| crate::agent::claude::FANOUT_RUNTIME.to_string());
             let now = now_ms();
             let status = map_fanout_status(a.status);
             let node = AgentNode {
@@ -2199,7 +2247,7 @@ fn on_fanout_delta(fleet: &mut Fleet, delta: crate::agent::fanout::FanoutDelta) 
                 status,
                 branch: a.branch.clone(),
                 cwd: a.cwd.clone(),
-                runtime: crate::agent::claude::FANOUT_RUNTIME.to_string(),
+                runtime: runtime.clone(),
                 started_at: Some(now),
                 finished_at: (status != AgentStatus::Running).then_some(now),
                 last_activity_at: now,
@@ -2228,7 +2276,7 @@ fn on_fanout_delta(fleet: &mut Fleet, delta: crate::agent::fanout::FanoutDelta) 
                 title: a.title,
                 cwd: a.cwd,
                 branch: a.branch,
-                runtime: crate::agent::claude::FANOUT_RUNTIME.to_string(),
+                runtime,
             });
             // First seen already ended (e.g. on `claude --resume`): the UI creates the row
             // `running`, so follow with its real status through the usual `Status` event.
@@ -3461,5 +3509,85 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v))
         .collect();
         assert_eq!(got, want);
+    }
+
+    // ── Folder-based default root agent titles ───────────────────────────────────
+
+    #[test]
+    fn folder_name_for_title_extracts_leaf_and_rejects_roots() {
+        assert_eq!(
+            folder_name_for_title("/Users/dev/android-rename-apps"),
+            Some("android-rename-apps")
+        );
+        assert_eq!(
+            folder_name_for_title("/Users/dev/android-rename-apps/"),
+            Some("android-rename-apps")
+        );
+        assert_eq!(
+            folder_name_for_title("/Users/dev/android-rename-apps///"),
+            Some("android-rename-apps")
+        );
+        assert_eq!(
+            folder_name_for_title(r"C:\Users\dev\my-project"),
+            Some("my-project")
+        );
+        assert_eq!(
+            folder_name_for_title(r"C:\Users\dev\my-project\"),
+            Some("my-project")
+        );
+        assert_eq!(folder_name_for_title("/"), None);
+        assert_eq!(folder_name_for_title(r"C:\"), None);
+        assert_eq!(folder_name_for_title("C:"), None);
+        assert_eq!(folder_name_for_title(""), None);
+    }
+
+    #[test]
+    fn next_agent_title_numbers_reuses_gaps_and_ignores_subagents() {
+        let mut fleet = fleet_with_hook(None);
+        let cwd = "/Users/dev/android-rename-apps";
+
+        assert_eq!(
+            next_agent_title(&fleet, cwd),
+            "android-rename-apps-agent-001"
+        );
+
+        let mut r1 = node("root-1", None);
+        r1.node.title = "android-rename-apps-agent-001".to_string();
+        fleet.agents.insert("root-1".to_string(), r1);
+
+        assert_eq!(
+            next_agent_title(&fleet, cwd),
+            "android-rename-apps-agent-002"
+        );
+
+        let mut r2 = node("root-2", None);
+        r2.node.title = "android-rename-apps-agent-002".to_string();
+        fleet.agents.insert("root-2".to_string(), r2);
+
+        assert_eq!(
+            next_agent_title(&fleet, cwd),
+            "android-rename-apps-agent-003"
+        );
+
+        // Removing 001 lets the next root reuse 001.
+        fleet.agents.remove("root-1");
+        assert_eq!(
+            next_agent_title(&fleet, cwd),
+            "android-rename-apps-agent-001"
+        );
+
+        // Sub-agents with the same title must not block root numbering.
+        let mut sub = node("sub-1", Some("root-2"));
+        sub.node.title = "android-rename-apps-agent-001".to_string();
+        fleet.agents.insert("sub-1".to_string(), sub);
+
+        assert_eq!(
+            next_agent_title(&fleet, cwd),
+            "android-rename-apps-agent-001"
+        );
+
+        // Fallback prefix when cwd has no usable folder name.
+        assert_eq!(next_agent_title(&fleet, "/"), "agent-001");
+        assert_eq!(next_agent_title(&fleet, ""), "agent-001");
     }
 }
