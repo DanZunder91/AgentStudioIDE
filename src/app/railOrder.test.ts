@@ -298,6 +298,30 @@ describe("applyLayoutPrefs (boot seed)", () => {
   });
 });
 
+describe("alwaysUseDefaultAgent (Settings' \"Don't ask\")", () => {
+  it("is set and persisted in layout-prefs", () => {
+    ws().setAlwaysUseDefaultAgent(true);
+    expect(state().alwaysUseDefaultAgent).toBe(true);
+    expect(lastSaved()).toMatchObject({ alwaysUseDefaultAgent: true });
+
+    ws().setAlwaysUseDefaultAgent(false);
+    expect(state().alwaysUseDefaultAgent).toBe(false);
+    expect(lastSaved()).toMatchObject({ alwaysUseDefaultAgent: false });
+  });
+
+  it("is seeded on boot; absent or non-boolean reads as off (keep asking)", () => {
+    const base = { folderOrder: [], collapsedFolders: [], collapsedRoots: [] };
+    ws().applyLayoutPrefs({ ...base, alwaysUseDefaultAgent: true });
+    expect(state().alwaysUseDefaultAgent).toBe(true);
+
+    ws().applyLayoutPrefs(base);
+    expect(state().alwaysUseDefaultAgent).toBe(false);
+
+    ws().applyLayoutPrefs({ ...base, alwaysUseDefaultAgent: "yes" as unknown as boolean });
+    expect(state().alwaysUseDefaultAgent).toBe(false);
+  });
+});
+
 describe("defaultAgentRuntime (persisted preference & createAgent default)", () => {
   it("setDefaultAgentRuntime updates state and persists in layout-prefs", () => {
     ws().setDefaultAgentRuntime("agy");

@@ -44,6 +44,7 @@ export function resetStore(): void {
     s.lastFilePath = null;
     s.workspaceRoot = null;
     s.defaultAgentRuntime = DEFAULT_AGENT_RUNTIME;
+    s.alwaysUseDefaultAgent = false;
     s.railGroupStyle = DEFAULT_RAIL_GROUP_STYLE;
     s.recentProjects = [];
     s.browseRoots = [];

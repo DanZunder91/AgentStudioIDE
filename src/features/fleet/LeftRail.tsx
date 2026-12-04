@@ -3,8 +3,7 @@
  * surface goes through `useLaunchAgent`. */
 
 import { open } from "@tauri-apps/plugin-dialog";
-import { useCallback, useRef, useState } from "react";
-
+import { useRef } from "react";
 import { useAppStore } from "../../app/store";
 import { LightningIcon, PlusIcon } from "../../components/icons";
 import { UsageLimits } from "../usage/UsageLimits";
@@ -12,6 +11,7 @@ import { AgentTree } from "./AgentTree";
 import { RuntimePickerMenu } from "./RuntimePickerMenu";
 import { runtimeLabel, type AgentRuntimeId } from "./runtimes";
 import { useLaunchAgent } from "./useLaunchAgent";
+import { useRuntimeChoice } from "./useRuntimeChoice";
 import "./fleet.css";
 
 /** "/Users/sam/projects/gazelle" → "gazelle"; separator-agnostic, and a path that
@@ -27,16 +27,14 @@ export function LeftRail() {
   const setWorkspaceRoot = useAppStore((s) => s.workspaceActions.setWorkspaceRoot);
   const launchAgent = useLaunchAgent();
 
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerAnchorRef = useRef<HTMLDivElement | null>(null);
-  const closePicker = useCallback(() => setPickerOpen(false), []);
-
   const openProject = async (runtime: AgentRuntimeId) => {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== "string") return; // cancelled, or a multi-select array
     setWorkspaceRoot(dir);
     launchAgent(dir, { runtime });
   };
+  const projectChoice = useRuntimeChoice((runtime) => void openProject(runtime));
+  const pickerAnchorRef = useRef<HTMLDivElement | null>(null);
 
   // Most-recent project, else the workspace root, else the app cwd.
   const quickLaunchTarget = recentProjects[0] ?? workspaceRoot ?? ".";
@@ -70,19 +68,19 @@ export function LeftRail() {
               type="button"
               className="rail__action"
               aria-label="Open project folder"
-              title="Open a folder as a project"
-              aria-haspopup="menu"
-              aria-expanded={pickerOpen}
-              onClick={() => setPickerOpen((v) => !v)}
+              title={
+                projectChoice.skipMenu
+                  ? `Open a folder as a project · ${runtimeLabel(defaultAgentRuntime)}`
+                  : "Open a folder as a project"
+              }
+              {...projectChoice.triggerProps}
             >
               <PlusIcon />
             </button>
             <RuntimePickerMenu
-              open={pickerOpen}
+              {...projectChoice.menuProps}
               anchorRef={pickerAnchorRef}
               ariaLabel="Choose agent runtime for project folder"
-              onSelect={(runtime) => void openProject(runtime)}
-              onClose={closePicker}
             />
           </div>
         </div>

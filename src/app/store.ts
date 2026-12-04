@@ -276,6 +276,7 @@ export function layoutPrefsBlob(s: AppStore): LayoutPrefs {
     collapsedRoots: [...s.collapsedRoots],
     focusFollowsAgent: s.focusFollowsAgent,
     defaultAgentRuntime: s.defaultAgentRuntime,
+    alwaysUseDefaultAgent: s.alwaysUseDefaultAgent,
     railGroupStyle: s.railGroupStyle,
     collapsedApiFolders: [...s.collapsedApiFolders],
     views: center.views,
@@ -740,6 +741,9 @@ export interface WorkspaceState {
   /** Default agent runtime used by quick-launch (⚡) and any `createAgent` call that does not
    * specify an explicit `runtime`. Persisted in `layout-prefs.json`. */
   defaultAgentRuntime: AgentRuntimeId;
+  /** The `+` buttons start `defaultAgentRuntime` without the Claude/AGY menu, for someone who has
+   * only one of them installed. Off by default; persisted in `layout-prefs.json`. */
+  alwaysUseDefaultAgent: boolean;
   /** How the agent rail draws a project (Settings → Interface → Project groups); persisted with
    * the rail prefs, unknown values read as the default ("card"). */
   railGroupStyle: RailGroupStyle;
@@ -772,10 +776,11 @@ export interface WorkspaceActions {
   setFocusFollowsAgent(on: boolean): void;
   /** Set the default agent runtime used by quick-launch (⚡) and persist it. */
   setDefaultAgentRuntime(runtime: AgentRuntimeId): void;
+  /** Set and persist "don't ask, always use the default agent". */
+  setAlwaysUseDefaultAgent(on: boolean): void;
   /** Choose how the agent rail draws projects, and persist it. */
   setRailGroupStyle(style: RailGroupStyle): void;
-  /** Boot only: seed folder order, both collapse sets, `focusFollowsAgent`, `defaultAgentRuntime`,
-   * and `railGroupStyle`; no persist. */
+  /** Boot only: seed folder order, both collapse sets and the Settings prefs; no persist. */
   applyLayoutPrefs(prefs: LayoutPrefs): void;
 }
 
@@ -2803,6 +2808,7 @@ function initialWorkspaceState(): WorkspaceState {
     // Off by default (today's behaviour); seeded from the persisted store on boot.
     focusFollowsAgent: false,
     defaultAgentRuntime: DEFAULT_AGENT_RUNTIME,
+    alwaysUseDefaultAgent: false,
     railGroupStyle: DEFAULT_RAIL_GROUP_STYLE,
   };
 }
@@ -4846,6 +4852,13 @@ export const useAppStore = create<AppStore>()(
           persistLayoutPrefs(get);
         },
 
+        setAlwaysUseDefaultAgent: (on) => {
+          set((s) => {
+            s.alwaysUseDefaultAgent = on;
+          });
+          persistLayoutPrefs(get);
+        },
+
         setRailGroupStyle: (style) => {
           set((s) => {
             s.railGroupStyle = style;
@@ -4863,6 +4876,7 @@ export const useAppStore = create<AppStore>()(
             s.collapsedRoots = new Set(prefs.collapsedRoots);
             s.focusFollowsAgent = prefs.focusFollowsAgent ?? false;
             s.defaultAgentRuntime = normalizeAgentRuntime(prefs.defaultAgentRuntime);
+            s.alwaysUseDefaultAgent = prefs.alwaysUseDefaultAgent === true;
             // An older file has no style (null/absent), a newer build's may be one this
             // build does not know: both read as the default.
             s.railGroupStyle = parseRailGroupStyle(prefs.railGroupStyle);

@@ -221,10 +221,8 @@ function continuation(first, line, k) {
   return (opener.startsWith("{/*") ? "    " : "   ") + t;
 }
 
-/**
- * Replace own-line comment blocks, given by their 1-based start line, with new comment lines
- * (indented like the old first line; "" deletes). Refuses a block that shares a line with code.
- */
+/** Replace own-line comment blocks (by 1-based start line) with new lines, indented like the old
+ * first line; "" deletes. Refuses a block that shares a line with code. */
 export function applyBlocks(file, text, edits) {
   const lines = text.split("\n");
   const blocks = commentBlocks(file, text);

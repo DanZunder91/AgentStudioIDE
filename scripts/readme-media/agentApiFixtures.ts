@@ -1,17 +1,6 @@
-/**
- * Fictional data for the "agents drive Agent Studio" README shots (10-agent-api-tools,
- * 11-claude-code-setting).
- *
- * A Claude Code session in the "Add rate limiting" agent's terminal runs three real
- * `agent-studio` commands against the todo-api on localhost:3000. Each command's output is built
- * here the way the Rust tools write it (`agent_ctl/commands/http.rs` and `http_report.rs`), then
- * cut down the way Claude Code shows a Bash result (the first rows, then `… +N lines`). The app
- * side is driven by the events those same commands emit (`apiHistory`, `httpOpen`), with the
- * history entries the tools would have written.
- *
- * Same made-up world as fixtures.ts / panelFixtures.ts: no real hosts, people or secrets. The
- * API key only ever appears as its `{{API_KEY}}` name.
- */
+/** Fictional data for README shots 10 and 11: three `agent-studio` commands' output as the Rust tools
+ * write it (`agent_ctl/commands/http.rs`, `http_report.rs`), cut like a Claude Code Bash result, plus
+ * the app events they emit. Made-up world: no real hosts, people or secrets; the key is `{{API_KEY}}`. */
 import type { ApiStore } from "../../src/features/api/apiStoreIpc";
 import type { HistoryEntry } from "../../src/features/api/historyIpc";
 import type { HttpResponse } from "../../src/features/api/httpIpc";
@@ -27,11 +16,8 @@ const KEY_HEADER = { name: "x-api-key", value: "{{API_KEY}}" };
 export const LIST_URL = `${BASE}/api/todos?status=open&limit=3`;
 export const BURST_URL = `${BASE}/api/todos?burst=1`;
 
-/**
- * panelFixtures' API store, with "List open todos" saved the way the API-client shot shows it
- * (`?status=open&limit=3`, `x-api-key: {{API_KEY}}`). "Burst (expect 429)" carries no key, so the
- * request the agent opens for it is the same request.
- */
+/** panelFixtures' API store with "List open todos" saved as the API-client shot shows it. "Burst
+ * (expect 429)" carries no key, so the request the agent opens for it is the same request. */
 export const AGENT_API_STORE: ApiStore = {
   ...X.API_STORE,
   collections: X.API_STORE.collections.map((r) =>
@@ -188,10 +174,8 @@ function wrap(text: string, width: number): string[] {
   return rows;
 }
 
-/**
- * A Bash call as Claude Code draws it: `⏺ Bash(command)`, then the output under `⎿`, wrapped to
- * the terminal and cut to its first `shown` rows with `… +N lines (ctrl+o to expand)`.
- */
+/** A Bash call as Claude Code draws it: `⏺ Bash(command)`, then the output under `⎿`, wrapped and
+ * cut to its first `shown` rows with `… +N lines (ctrl+o to expand)`. */
 function bashCall(command: string, output: string[], cols: number, shown = 3): string[] {
   const rows = output.flatMap((l) => wrap(l, cols - 6));
   const cut = rows.length > shown + 1;
@@ -213,12 +197,9 @@ function bullet(text: string, cols: number): string[] {
   return wrap(text, cols - 5).map((r, i) => (i === 0 ? "  - " : "    ") + r);
 }
 
-/**
- * The session, in the order it happened: one chunk per step, so the shot can dispatch each
- * command's app event right after its output appears. Sized to the terminal (`cols` x `rows`):
- * the user's request must stay on screen, so the banner, then the input box, then Claude's
- * opening line are left out when they would push it off the top.
- */
+/** The session as one chunk per step, so the shot dispatches each command's app event after its
+ * output. Sized to `cols` x `rows`: to keep the user's request on screen, the banner, input box and
+ * Claude's opening line are dropped, in that order, when they would push it off the top. */
 export function agentApiSession(
   cols: number,
   rows: number,
