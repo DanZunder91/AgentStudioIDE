@@ -1,11 +1,5 @@
-/**
- * Agent runtime registry — the single source of truth for supported runtimes.
- *
- * Pure and dependency-free (zero store imports), so `src/app/store.ts`, fleet
- * components, TabBar, SettingsMenu, ContextBar, and TerminalRegistry can all
- * share one definition without circular imports. Adding a future runtime is one
- * entry in `AGENT_RUNTIMES`.
- */
+/** Pure, dependency-free registry of supported agent runtimes shared across `store.ts`, fleet
+ * components, `TabBar`, `SettingsMenu`, `ContextBar`, and `TerminalRegistry`. */
 
 export type AgentRuntimeId = "claude-code" | "agy";
 

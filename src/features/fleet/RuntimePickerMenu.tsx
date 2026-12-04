@@ -1,12 +1,5 @@
-/**
- * RuntimePickerMenu — lightweight anchored popover for choosing which agent
- * runtime (Claude, AGY, …) to launch.
- *
- * Used by both the LeftRail header `+` ("Open project folder") and each
- * FolderGroupRow's per-folder `+` button. Follows SettingsMenu's dismissal
- * conventions: installs window Escape + outside-mousedown listeners only while
- * open, ignoring clicks inside the menu or its anchor wrapper.
- */
+/** Anchored popover for choosing which agent runtime to launch (`LeftRail` `+` and
+ * `FolderGroupRow` `+`). Installs window Escape + outside-mousedown listeners only while open. */
 
 import { useEffect, useRef, type RefObject } from "react";
 

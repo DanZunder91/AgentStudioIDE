@@ -1,9 +1,6 @@
-//! The AGY (`agy`) adapter — an interactive CLI agent runtime alongside Claude Code.
-//!
-//! Unlike Claude Code, `agy` does not take a `--session-id` flag on fresh launch:
-//! starting an interactive session is simply `agy` in `cwd` (optionally with
-//! `--prompt-interactive <prompt>`). Resuming an existing session uses
-//! `--resume <id>`.
+//! The AGY (`agy`) adapter — interactive CLI agent runtime alongside Claude Code.
+//! Fresh launch runs `agy` in `cwd` (optionally `--prompt-interactive <prompt>`);
+//! resuming uses `--resume <id>`.
 
 use std::path::{Path, PathBuf};
 
@@ -16,10 +13,7 @@ use crate::winshim::find_node;
 /// `AgentNode.runtime` for this adapter; also the `runtime` arg of `agent_spawn`.
 pub const RUNTIME_ID: &str = "agy";
 
-/// Explicit override for the `agy` binary.
-///
-/// Both a user escape hatch (non-standard installs) and the seam that lets tests
-/// point the adapter at a stub binary without spawning a real `agy`.
+/// Explicit override for the `agy` binary (non-standard installs and stub-binary tests).
 pub const AGY_BIN_ENV: &str = "AGENTSTUDIO_AGY_BIN";
 
 /// Home-relative install locations checked after `PATH` (GUI-launched apps on
@@ -34,10 +28,8 @@ const KNOWN_ABSOLUTE_PATHS: &[&str] = &[
     "/usr/bin/agy",
 ];
 
-/// Absolute fallbacks for this OS: none on Windows. On Windows `/usr/local/bin/agy`
-/// resolves to `<current drive>:\usr\local\bin\agy`, a directory any standard user
-/// can create, so checking it would be a privilege/hijack risk (same rule as
-/// `agent::claude::known_absolute_paths`).
+/// Absolute fallbacks for this OS: none on Windows, where `/usr/local/bin/agy`
+/// resolves to a user-creatable drive-root path (same hijack rule as `claude`).
 fn known_absolute_paths(windows: bool) -> &'static [&'static str] {
     if windows {
         &[]
@@ -94,11 +86,7 @@ fn build_spawn(agy: AgyInvocation, req: &SpawnRequest<'_>) -> AgentSpawn {
     }
 }
 
-/// The `agy` argv for a fresh interactive session.
-///
-/// `agy` does not accept `--session-id`; launching it with no arguments starts an
-/// interactive session in `cwd`. When a non-blank seed prompt is given,
-/// `--prompt-interactive` seeds the session while keeping the TUI interactive.
+/// The `agy` argv for a fresh interactive session (`--prompt-interactive` when seeded).
 fn build_args(prompt: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {

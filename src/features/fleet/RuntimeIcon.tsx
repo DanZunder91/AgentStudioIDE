@@ -1,9 +1,5 @@
-/**
- * RuntimeIcon — renders the brand glyph for an agent's runtime.
- *
- * Shared across the left rail (`AgentRow`), pane tabs (`TabBar`), the launch
- * picker (`RuntimePickerMenu`), and the Settings default-agent selector.
- */
+/** Brand glyph for an agent's runtime, shared across `AgentRow`, `TabBar`,
+ * `RuntimePickerMenu`, and the Settings default-agent selector. */
 
 import { ClaudeIcon, GeminiIcon, TerminalIcon } from "../../components/icons";
 
