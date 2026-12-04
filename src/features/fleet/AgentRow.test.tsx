@@ -969,7 +969,9 @@ describe("AgentRow — ↻ Resume on a finished root", () => {
     fleet().applyAgentEvent(started("a1", { title: "deploy", cwd: "/w/gazelle" }));
     fleet().applyAgentEvent(exited("a1", 137));
     renderRow("a1");
-    await userEvent.click(screen.getByRole("button", { name: "Resume conversation deploy" }));
+    const btn = screen.getByRole("button", { name: "Resume conversation deploy" });
+    expect(btn).toHaveAttribute("title", "Resume this conversation (claude --resume)");
+    await userEvent.click(btn);
     expect(resume).toHaveBeenCalledWith("a1", "/w/gazelle");
     expect(state().selection.selectedAgentId).not.toBe("a1"); // resuming is not selecting
   });
@@ -994,19 +996,24 @@ describe("AgentRow — ↻ Resume on a finished root", () => {
     expect(resume).toHaveBeenCalledWith("a3", "/w/x");
   });
 
-  it("a finished AGY root shows NO Resume button and NO Resume menu item", () => {
-    fleet().applyAgentEvent(started("agy-1", { title: "gemini-task", runtime: "agy" }));
+  it("a finished AGY root offers Resume with an AGY tooltip and menu item", async () => {
+    resume.mockClear();
+    fleet().applyAgentEvent(started("agy-1", { title: "gemini-task", cwd: "/w/gazelle", runtime: "agy" }));
     fleet().applyAgentEvent(exited("agy-1", 0));
     renderRow("agy-1");
 
-    expect(screen.queryByRole("button", { name: /Resume conversation/ })).toBeNull();
+    const btn = screen.getByRole("button", { name: "Resume conversation gemini-task" });
+    expect(btn).toHaveAttribute("title", "Resume this conversation (agy --resume)");
+    await userEvent.click(btn);
+    expect(resume).toHaveBeenCalledWith("agy-1", "/w/gazelle");
+
     fireEvent.contextMenu(row(), { clientX: 1, clientY: 1 });
-    expect(screen.queryByRole("menuitem", { name: "Resume conversation" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Resume conversation" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Recover session…" })).toBeInTheDocument();
   });
 
-  it("a finished root with an unknown runtime also hides Resume cleanly", () => {
-    fleet().applyAgentEvent(started("unk-1", { title: "future", runtime: "future-cli" }));
+  it("a finished root with an unknown runtime hides Resume cleanly", () => {
+    fleet().applyAgentEvent(started("unk-1", { title: "future", runtime: "custom-unknown" }));
     fleet().applyAgentEvent(exited("unk-1", 0));
     renderRow("unk-1");
 

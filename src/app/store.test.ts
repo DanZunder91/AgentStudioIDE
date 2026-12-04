@@ -2398,10 +2398,33 @@ describe("rebuildTerminalTabs (reattach after webview reload)", () => {
     assertLiveStoreInvariants();
   });
 
-  it("configures each terminal to REATTACH, never re-open (no runtime for agents)", () => {
+  it("configures each terminal to REATTACH, forwarding runtime when the agent is hydrated", () => {
+    const agyId = asAgentId("01J0AGY000000000000000000A");
+    useAppStore.getState().agentActions.applyFleetSnapshot([
+      {
+        id: agyId,
+        parentId: null,
+        kind: "orchestrator",
+        title: "agy",
+        status: "running",
+        branch: "trunk",
+        cwd: "/projects/c",
+        runtime: "agy",
+        startedAt: 1,
+        finishedAt: null,
+        lastActivityAt: 1,
+        childIds: [],
+        sessionId: null,
+        expanded: true,
+        unread: 0,
+      },
+    ]);
+    terminal.configureTerminal.mockClear();
+
     act().rebuildTerminalTabs([
       meta({ id: "01J0SHELL00000000000000AA", cwd: "/projects/a" }),
       agentMeta("01J0AGENT000000000000000A", { cwd: "/projects/b" }),
+      agentMeta(agyId, { cwd: "/projects/c" }),
     ]);
 
     expect(terminal.configureTerminal).toHaveBeenCalledWith(
@@ -2419,6 +2442,12 @@ describe("rebuildTerminalTabs (reattach after webview reload)", () => {
         agentId: "01J0AGENT000000000000000A",
       },
     );
+    expect(terminal.configureTerminal).toHaveBeenCalledWith(agyId, {
+      reattach: true,
+      cwd: "/projects/c",
+      agentId: agyId,
+      runtime: "agy",
+    });
   });
 
   it("is idempotent: a second call adds nothing", () => {

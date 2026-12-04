@@ -34,6 +34,7 @@ struct RestoreAdapter {
     runtime: &'static str,
     seen: Mutex<Vec<Option<String>>>,
     transcripts: Mutex<HashSet<String>>,
+    discovered: Mutex<Option<String>>,
 }
 
 impl RestoreAdapter {
@@ -45,6 +46,7 @@ impl RestoreAdapter {
             runtime,
             seen: Mutex::new(Vec::new()),
             transcripts: Mutex::new(HashSet::new()),
+            discovered: Mutex::new(None),
         })
     }
     fn seen(&self) -> Vec<Option<String>> {
@@ -52,6 +54,9 @@ impl RestoreAdapter {
     }
     fn has_transcript(&self, session_id: &str) {
         self.transcripts.lock().unwrap().insert(session_id.into());
+    }
+    fn set_discovered(&self, session_id: Option<&str>) {
+        *self.discovered.lock().unwrap() = session_id.map(str::to_string);
     }
 }
 
@@ -103,6 +108,9 @@ impl AgentAdapter for RestoreAdapter {
                 root_transcript: PathBuf::from("/nonexistent/root.jsonl"),
                 subagents_dir: PathBuf::from("/nonexistent/subagents"),
             })
+    }
+    fn discover_live_session_key(&self, _pid: u32) -> Option<SessionKey> {
+        self.discovered.lock().unwrap().clone().map(SessionKey)
     }
 }
 
@@ -825,4 +833,124 @@ async fn multiple_runtimes_persist_and_restore_with_their_original_runtime() {
     assert_eq!(agy_boot.seen(), vec![None]);
     assert_eq!(store.get(&claude_id).unwrap().runtime, claude::RUNTIME_ID);
     assert_eq!(store.get(&agy_id).unwrap().runtime, agy::RUNTIME_ID);
+}
+
+// ── 7. live session discovery (AGY-style runtime-chosen session ids) ──────────
+
+/// A runtime that chooses its own session id: live discovery updates `open-agents.json`,
+/// shutdown refreshes before quitting, and boot restore resumes the discovered id.
+#[tokio::test]
+async fn discovered_session_id_persists_and_resumes_after_restart() {
+    use agent_studio_scaffold_lib::agent::agy;
+
+    let store = Store::new("discovered-resume");
+    let first_adapter = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    let (sup_first, _sink) = supervisor(&first_adapter, &store);
+
+    let id = new_id("agy");
+    spawn_with_runtime(&sup_first, &id, agy::RUNTIME_ID).await;
+    let placeholder = store.get(&id).unwrap().session_id;
+    assert!(placeholder.starts_with("fresh-"), "{placeholder}");
+
+    // 1. Background tailer discovers the live session id and updates `open-agents.json`.
+    first_adapter.set_discovered(Some("agy-conv-1"));
+    first_adapter.has_transcript("agy-conv-1");
+    let start = std::time::Instant::now();
+    while store.get(&id).map(|e| e.session_id).as_deref() != Some("agy-conv-1") {
+        assert!(
+            start.elapsed() < common::TIMEOUT,
+            "tailer never discovered session id"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(sup_first
+        .has_resumable_transcript(agy::RUNTIME_ID.into(), "agy-conv-1".into())
+        .await
+        .unwrap());
+    assert!(!sup_first
+        .has_resumable_transcript(agy::RUNTIME_ID.into(), placeholder.clone())
+        .await
+        .unwrap());
+    assert!(!sup_first
+        .has_resumable_transcript("unknown-runtime".into(), "agy-conv-1".into())
+        .await
+        .unwrap());
+
+    // 2. `describe_pinnable` refreshes immediately before the next tailer poll.
+    first_adapter.set_discovered(Some("agy-conv-2"));
+    assert_eq!(session_of(&sup_first, &id).await, "agy-conv-2");
+    assert_eq!(store.get(&id).unwrap().session_id, "agy-conv-2");
+
+    // 3. A conversation switch right before quit is still captured on `Shutdown`.
+    first_adapter.set_discovered(Some("agy-conv-3"));
+    first_adapter.has_transcript("agy-conv-3");
+    assert!(shut_down(&sup_first).await, "shutdown write confirmed");
+    assert_eq!(store.get(&id).unwrap().session_id, "agy-conv-3");
+    drop(sup_first);
+
+    // Boot restore chooses `Resumed` and passes `Some("agy-conv-3")` to `spawn`.
+    let boot_adapter = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    boot_adapter.has_transcript("agy-conv-3");
+    let (sup_boot, _sink) = supervisor(&boot_adapter, &store);
+    restore_from(&sup_boot, &store);
+
+    let snap = sup_boot.snapshot().await.unwrap();
+    assert!(snap.agents.iter().any(|a| a.id == id));
+    assert_eq!(boot_adapter.seen(), vec![Some("agy-conv-3".to_string())]);
+    assert_eq!(
+        sup_boot.restored_agents().await.unwrap(),
+        vec![RestoredAgent {
+            agent_id: id,
+            outcome: RestoreOutcome::Resumed,
+            was_working: Some(false),
+        }]
+    );
+    assert!(sup_boot
+        .has_resumable_transcript(agy::RUNTIME_ID.into(), "agy-conv-3".into())
+        .await
+        .unwrap());
+    assert!(!sup_boot
+        .has_resumable_transcript(agy::RUNTIME_ID.into(), placeholder)
+        .await
+        .unwrap());
+}
+
+/// When no real session id was discovered before shutdown (placeholder key has no
+/// transcript), boot restore falls back cleanly to `RestoreOutcome::Fresh`.
+#[tokio::test]
+async fn undiscovered_placeholder_session_restores_fresh() {
+    use agent_studio_scaffold_lib::agent::agy;
+
+    let store = Store::new("discovered-fresh");
+    let first_adapter = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    let (sup_first, _sink) = supervisor(&first_adapter, &store);
+
+    let id = new_id("agy-unstarted");
+    spawn_with_runtime(&sup_first, &id, agy::RUNTIME_ID).await;
+    let placeholder = store.get(&id).unwrap().session_id;
+    assert!(!sup_first
+        .has_resumable_transcript(agy::RUNTIME_ID.into(), placeholder.clone())
+        .await
+        .unwrap());
+
+    assert!(shut_down(&sup_first).await, "shutdown write confirmed");
+    assert_eq!(store.get(&id).unwrap().session_id, placeholder);
+    drop(sup_first);
+
+    let boot_adapter = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    let (sup_boot, _sink) = supervisor(&boot_adapter, &store);
+    restore_from(&sup_boot, &store);
+
+    let snap = sup_boot.snapshot().await.unwrap();
+    assert!(snap.agents.iter().any(|a| a.id == id));
+    assert_eq!(boot_adapter.seen(), vec![None]);
+    assert_eq!(
+        sup_boot.restored_agents().await.unwrap(),
+        vec![RestoredAgent {
+            agent_id: id.clone(),
+            outcome: RestoreOutcome::Fresh,
+            was_working: Some(false),
+        }]
+    );
+    assert_ne!(store.get(&id).unwrap().session_id, placeholder);
 }

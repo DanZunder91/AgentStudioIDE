@@ -393,9 +393,10 @@ pub async fn agent_resume_session(
     if !info.finished {
         return Err("not-finished".to_string());
     }
-    resumable(&info.session_id, |id| {
-        crate::agent::claude::locate_transcript(id).is_some()
-    })
+    let exists = supervisor
+        .has_resumable_transcript(info.runtime, info.session_id.clone())
+        .await?;
+    resumable(&info.session_id, |_| exists)
 }
 
 /// `Ok(id)` when a transcript exists for it. Pure over `exists` so it is testable.

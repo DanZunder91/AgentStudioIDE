@@ -114,7 +114,7 @@ describe("noteAgentExited", () => {
     expect(shown.split("[claude exited]").length - 1).toBe(1);
   });
 
-  it("for an AGY agent, uses 'agy' in the exit notice and omits the Resume hint", async () => {
+  it("for an AGY agent, uses 'agy' in the exit notice and includes the Resume hint", async () => {
     const AGY = asTerminalId(asAgentId("01J0AGYEXIT000000000000000"));
     ensureTerminal(AGY, "/projects", { agentId: asAgentId(AGY), runtime: "agy" });
     await flush();
@@ -124,13 +124,13 @@ describe("noteAgentExited", () => {
 
     const out = text(AGY);
     expect(out).toContain("[agy exited with code 137 (killed — SIGKILL)]");
-    expect(out).not.toContain("The conversation is saved");
-    expect(out).not.toContain("Resume");
+    expect(out).toContain("The conversation is saved");
+    expect(out).toContain("Resume");
   });
 
-  it("for an unknown runtime on an agent PTY, falls back to 'claude' and includes the Resume hint", async () => {
+  it("for an unknown runtime on an agent PTY, falls back to 'claude' and omits the Resume hint", async () => {
     const UNK = asTerminalId(asAgentId("01J0UNKEXIT000000000000000"));
-    ensureTerminal(UNK, "/projects", { agentId: asAgentId(UNK), runtime: "custom-cli" });
+    ensureTerminal(UNK, "/projects", { agentId: asAgentId(UNK), runtime: "custom-unknown" });
     await flush();
 
     noteAgentExited(UNK, 0);
@@ -138,7 +138,8 @@ describe("noteAgentExited", () => {
 
     const out = text(UNK);
     expect(out).toContain("[claude exited]");
-    expect(out).toContain("Resume");
+    expect(out).not.toContain("The conversation is saved");
+    expect(out).not.toContain("Resume");
   });
 
   it("writeTerminalNotice prints into a terminal, and ignores unknown ids", async () => {

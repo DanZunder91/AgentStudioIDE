@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context as _, Result};
 
 use super::adapter::{AgentAdapter, AgentSpawn, SessionKey, SpawnRequest};
+use crate::agent::fanout::TranscriptLocation;
 use crate::pty::SpawnSpec;
 use crate::winshim::find_node;
 
@@ -61,6 +62,71 @@ impl AgentAdapter for AgyAdapter {
         let agy = resolve_invocation()?;
         Ok(build_spawn(agy, req))
     }
+
+    fn discover_live_session_key(&self, pid: u32) -> Option<SessionKey> {
+        let paths = crate::procscan::os::open_paths(pid);
+        session_id_from_open_paths(&paths)
+    }
+
+    fn locate_transcript(&self, session_id: &str) -> Option<TranscriptLocation> {
+        let home = super::claude::home_dir()?;
+        locate_transcript_in(&home, session_id)
+    }
+}
+
+/// Directory suffix under `~/.gemini` where live `agy` holds its active session lock.
+const PRESENCE_DIR_SUFFIX: &[u8] = b"/antigravity-cli/presence";
+
+/// Only ASCII alphanumerics, `-`, and `_` are valid session ids (rejects path traversal).
+fn is_safe_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Byte-safe ASCII case-insensitive suffix check (never slices mid-UTF-8 char).
+fn ends_with_ascii_ci(haystack: &str, suffix: &[u8]) -> bool {
+    let bytes = haystack.as_bytes();
+    bytes.len() >= suffix.len() && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+/// Extract the active conversation id from a live `agy` process's open file paths.
+/// Matches ONLY `.../antigravity-cli/presence/<id>.lock` (never `conversations/*.db`).
+fn session_id_from_open_paths(paths: &[String]) -> Option<SessionKey> {
+    paths.iter().find_map(|raw| {
+        let norm = raw.replace('\\', "/");
+        let (dir, file) = norm.rsplit_once('/')?;
+        let dir = dir.trim_end_matches('/');
+        if !ends_with_ascii_ci(dir, PRESENCE_DIR_SUFFIX) {
+            return None;
+        }
+        let id = file.strip_suffix(".lock")?;
+        is_safe_session_id(id).then(|| SessionKey(id.to_string()))
+    })
+}
+
+/// Locate an AGY conversation's transcript under `home/.gemini/antigravity-cli`.
+/// Requires `conversations/<id>.db` so placeholder ULIDs for unstarted runs return `None`.
+fn locate_transcript_in(home: &Path, session_id: &str) -> Option<TranscriptLocation> {
+    if !is_safe_session_id(session_id) {
+        return None;
+    }
+    let base = home.join(".gemini").join("antigravity-cli");
+    let db = base.join("conversations").join(format!("{session_id}.db"));
+    if !db.is_file() {
+        return None;
+    }
+    let brain = base.join("brain").join(session_id);
+    let transcript = brain
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    let root_transcript = if transcript.is_file() { transcript } else { db };
+    Some(TranscriptLocation {
+        root_transcript,
+        subagents_dir: brain.join("subagents"),
+    })
 }
 
 /// Assemble the [`AgentSpawn`] from a resolved invocation and request.
@@ -568,5 +634,131 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()]
         );
+    }
+
+    #[test]
+    fn session_id_from_open_paths_matches_unix_and_windows_presence_locks() {
+        let unix = vec![
+            "/Users/dev/.gemini/antigravity-cli/conversations/other-id.db".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/550e8400-e29b-41d4-a716-446655440000.lock"
+                .to_string(),
+        ];
+        assert_eq!(
+            session_id_from_open_paths(&unix),
+            Some(SessionKey("550e8400-e29b-41d4-a716-446655440000".into()))
+        );
+
+        let linux = vec!["/home/user/.gemini/antigravity-cli/presence/conv_42.lock".to_string()];
+        assert_eq!(
+            session_id_from_open_paths(&linux),
+            Some(SessionKey("conv_42".into()))
+        );
+
+        // Windows backslashes and mixed/uppercase directory names match case-insensitively.
+        let windows =
+            vec![r"C:\Users\Dev\.gemini\Antigravity-CLI\Presence\Win_Session-01.lock".to_string()];
+        assert_eq!(
+            session_id_from_open_paths(&windows),
+            Some(SessionKey("Win_Session-01".into()))
+        );
+    }
+
+    #[test]
+    fn session_id_from_open_paths_ignores_db_non_locks_and_unsafe_ids() {
+        let ignored = vec![
+            "/Users/dev/.gemini/antigravity-cli/conversations/550e8400.db".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/abc.txt".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/abc.lock.bak".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/.lock".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/nested/abc.lock".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/../escape.lock".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/bad.id.lock".to_string(),
+            "/Users/dev/.gemini/antigravity-cli/presence/has space.lock".to_string(),
+            "/Users/dev/.gemini/other-cli/presence/abc.lock".to_string(),
+            "/Users/日本語/a.lock".to_string(),
+        ];
+        assert_eq!(session_id_from_open_paths(&ignored), None);
+    }
+
+    #[test]
+    fn locate_transcript_in_requires_db_and_prefers_transcript_jsonl() {
+        let tmp = TempDir::new("transcript");
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let base = tmp.path.join(".gemini").join("antigravity-cli");
+        let db = base.join("conversations").join(format!("{id}.db"));
+        let brain = base.join("brain").join(id);
+        let transcript = brain
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+
+        // No `.db` yet (e.g. placeholder ULID before first conversation) → None.
+        assert!(locate_transcript_in(&tmp.path, id).is_none());
+
+        // Even with a stray transcript file, missing `.db` still returns None.
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        std::fs::write(&transcript, "{}\n").unwrap();
+        assert!(locate_transcript_in(&tmp.path, id).is_none());
+
+        // Once `.db` exists alongside `transcript.jsonl`, prefer `transcript.jsonl`.
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, b"sqlite").unwrap();
+        let loc = locate_transcript_in(&tmp.path, id).expect("transcript located");
+        assert_eq!(loc.root_transcript, transcript);
+        assert_eq!(loc.subagents_dir, brain.join("subagents"));
+
+        // Without `transcript.jsonl`, fall back to `conversations/<id>.db`.
+        std::fs::remove_file(&transcript).unwrap();
+        let loc = locate_transcript_in(&tmp.path, id).expect("db fallback located");
+        assert_eq!(loc.root_transcript, db);
+        assert_eq!(loc.subagents_dir, brain.join("subagents"));
+
+        // Unsafe or empty session ids are always rejected.
+        for bad in ["", "../escape", "a/b", "a\\b", "has.dot", "a b"] {
+            assert!(
+                locate_transcript_in(&tmp.path, bad).is_none(),
+                "bad id: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "reads live agy processes and ~/.gemini/antigravity-cli on the host"]
+    fn live_discover_and_locate_running_agy() {
+        let adapter = AgyAdapter::new();
+        let uid = crate::procscan::os::my_uid().expect("current uid");
+        let is_agy_name = |s: &str| {
+            Path::new(s)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == "agy" || n.eq_ignore_ascii_case("agy.exe"))
+        };
+        let pids: Vec<u32> = crate::procscan::os::list(uid)
+            .into_iter()
+            .filter(|p| {
+                p.exe.as_deref().is_some_and(is_agy_name)
+                    || p.argv.first().map(String::as_str).is_some_and(is_agy_name)
+            })
+            .map(|p| p.pid)
+            .collect();
+        assert!(!pids.is_empty(), "expected at least one live agy process");
+        let found: Vec<(u32, SessionKey)> = pids
+            .into_iter()
+            .filter_map(|pid| adapter.discover_live_session_key(pid).map(|k| (pid, k)))
+            .collect();
+        assert!(
+            !found.is_empty(),
+            "discover_live_session_key must detect a live agy presence lock"
+        );
+        for (pid, key) in &found {
+            let loc = adapter
+                .locate_transcript(key.as_str())
+                .unwrap_or_else(|| panic!("locate_transcript failed for pid {pid} key {key}"));
+            eprintln!(
+                "verified live agy pid={pid} key={key} -> {:?}",
+                loc.root_transcript
+            );
+            assert!(loc.root_transcript.is_file());
+        }
     }
 }

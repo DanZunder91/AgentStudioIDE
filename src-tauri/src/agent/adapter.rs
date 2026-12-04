@@ -68,6 +68,12 @@ pub trait AgentAdapter: Send + Sync {
     /// Pure with respect to our process (no spawning, no global state): testable without `claude`.
     fn spawn(&self, req: &SpawnRequest<'_>) -> Result<AgentSpawn>;
 
+    /// Discover a live child process's current session id when the runtime chooses
+    /// its own id rather than taking one on argv. Default: none.
+    fn discover_live_session_key(&self, _pid: u32) -> Option<SessionKey> {
+        None
+    }
+
     // ── Ad-hoc detection seam: Claude's binding-hook parts; the defaults make it opt-in ──
 
     /// Parse a hook POST body (a runtime's `SessionStart`/`SessionEnd` payload) into

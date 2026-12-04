@@ -228,6 +228,17 @@ pub enum SupervisorMsg {
     RestoredAgents {
         reply: oneshot::Sender<Vec<RestoredAgent>>,
     },
+    /// A tailer observed a live child process's real session id (e.g. AGY's lock file).
+    SessionKeyDiscovered {
+        agent_id: AgentId,
+        session_key: SessionKey,
+    },
+    /// Whether `runtime`'s adapter locates a saved transcript for `session_id`.
+    HasResumableTranscript {
+        runtime: String,
+        session_id: String,
+        reply: oneshot::Sender<bool>,
+    },
 }
 
 /// Internal live state — **not** part of the wire contract (ARCHITECTURE §2.5).
@@ -478,6 +489,23 @@ impl SupervisorHandle {
     pub async fn restored_agents(&self) -> Result<Vec<RestoredAgent>, String> {
         let (reply, rx) = oneshot::channel();
         self.send(SupervisorMsg::RestoredAgents { reply }).await?;
+        rx.await
+            .map_err(|_| "supervisor dropped the reply".to_string())
+    }
+
+    /// Whether `runtime`'s adapter locates a saved transcript for `session_id`.
+    pub async fn has_resumable_transcript(
+        &self,
+        runtime: String,
+        session_id: String,
+    ) -> Result<bool, String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(SupervisorMsg::HasResumableTranscript {
+            runtime,
+            session_id,
+            reply,
+        })
+        .await?;
         rx.await
             .map_err(|_| "supervisor dropped the reply".to_string())
     }
@@ -734,7 +762,7 @@ pub fn spawn_supervisor_with_store(
                 }
 
                 SupervisorMsg::DescribeAgent { agent_id, reply } => {
-                    let _ = reply.send(describe_pinnable(&fleet, &agent_id));
+                    let _ = reply.send(describe_pinnable(&mut fleet, &agent_id));
                 }
 
                 SupervisorMsg::OwnedSessionIds { reply } => {
@@ -753,6 +781,19 @@ pub fn spawn_supervisor_with_store(
                 }
 
                 SupervisorMsg::Shutdown { reply } => {
+                    let live_roots: Vec<AgentId> = fleet
+                        .agents
+                        .values()
+                        .filter(|a| {
+                            a.node.parent_id.is_none()
+                                && !a.is_ad_hoc
+                                && a.node.finished_at.is_none()
+                        })
+                        .map(|a| a.node.id.clone())
+                        .collect();
+                    for id in live_roots {
+                        refresh_live_session_key(&mut fleet, &id);
+                    }
                     fleet
                         .restart
                         .registry
@@ -765,6 +806,26 @@ pub fn spawn_supervisor_with_store(
                         fleet.restart.restored.values().cloned().collect();
                     list.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
                     let _ = reply.send(list);
+                }
+
+                SupervisorMsg::SessionKeyDiscovered {
+                    agent_id,
+                    session_key,
+                } => {
+                    adopt_discovered_session_key(&mut fleet, &agent_id, session_key);
+                }
+
+                SupervisorMsg::HasResumableTranscript {
+                    runtime,
+                    session_id,
+                    reply,
+                } => {
+                    let exists = fleet
+                        .adapter(&runtime)
+                        .ok()
+                        .and_then(|a| a.locate_transcript(&session_id))
+                        .is_some();
+                    let _ = reply.send(exists);
                 }
 
                 SupervisorMsg::Snapshot { reply } => {
@@ -1038,12 +1099,18 @@ fn spawn_agent(
     // Start the fan-out tailer for this root, keyed off the session we minted (M3).
     // Selected by the runtime we actually spawned, so it starts immediately even
     // though `claude`'s transcript does not exist yet.
+    let child_pid = fleet
+        .terminals
+        .get(&terminal_id)
+        .and_then(|t| t.pty.as_ref())
+        .and_then(|p| p.child_pid());
     let tailer = start_fanout_tailer(
         fleet,
         tx,
         &spec.agent_id,
         &spawned.session_key.0,
         adapter.id(),
+        child_pid,
     );
 
     // Written on spawn (phase 1 of "agents survive a restart"): this root comes back
@@ -1524,9 +1591,59 @@ fn evict_prev_root(agents: &mut HashMap<AgentId, AgentRuntime>, terminal_id: &Te
     }
 }
 
+/// Adopt a newly discovered live session id for `agent_id`, updating bindings, owned
+/// sessions, and (for non-ad-hoc roots) `open-agents.json`. No-op if missing or unchanged.
+fn adopt_discovered_session_key(fleet: &mut Fleet, agent_id: &AgentId, session_key: SessionKey) {
+    let Some(rt) = fleet.agents.get_mut(agent_id) else {
+        return;
+    };
+    if rt.session_key == session_key {
+        return;
+    }
+    rt.session_key = session_key.clone();
+    let is_ad_hoc = rt.is_ad_hoc;
+    let is_live = rt.node.finished_at.is_none();
+    if is_live {
+        fleet
+            .bindings
+            .insert(agent_id.clone(), session_key.0.clone());
+    }
+    fleet.owned_sessions.insert(session_key.0.clone());
+    if !is_ad_hoc {
+        fleet
+            .restart
+            .registry
+            .update_session_id(agent_id, &session_key.0);
+    }
+}
+
+/// Ask `agent_id`'s adapter to discover its live child process's current session id now,
+/// adopting it immediately when present.
+fn refresh_live_session_key(fleet: &mut Fleet, agent_id: &AgentId) {
+    let Some(pid) = fleet
+        .terminals
+        .get(agent_id)
+        .and_then(|t| t.pty.as_ref())
+        .and_then(|p| p.child_pid())
+    else {
+        return;
+    };
+    let Some(runtime) = fleet.agents.get(agent_id).map(|a| a.node.runtime.clone()) else {
+        return;
+    };
+    let discovered = fleet
+        .adapter(&runtime)
+        .ok()
+        .and_then(|adapter| adapter.discover_live_session_key(pid));
+    if let Some(key) = discovered {
+        adopt_discovered_session_key(fleet, agent_id, key);
+    }
+}
+
 /// Facts to pin `agent_id`, or `None` unless it is a ROOT orchestrator (a sub-agent has no
 /// process to re-spawn). `custom_title` is `Some` only when renamed from the adapter default.
-fn describe_pinnable(fleet: &Fleet, agent_id: &str) -> Option<PinnableAgent> {
+fn describe_pinnable(fleet: &mut Fleet, agent_id: &AgentId) -> Option<PinnableAgent> {
+    refresh_live_session_key(fleet, agent_id);
     let rt = fleet.agents.get(agent_id)?;
     if rt.node.parent_id.is_some() || rt.node.kind != AgentKind::Orchestrator {
         return None;
@@ -2021,7 +2138,19 @@ fn create_adhoc_root(
     // Start the fan-out tailer for this ad-hoc root, keyed off the session id the
     // hook reported and the runtime that recognised it (M3). Same pipeline as a
     // spawned root from here on.
-    let tailer = start_fanout_tailer(fleet, tx, terminal_id, &event.session_id, runtime_id);
+    let child_pid = fleet
+        .terminals
+        .get(terminal_id)
+        .and_then(|t| t.pty.as_ref())
+        .and_then(|p| p.child_pid());
+    let tailer = start_fanout_tailer(
+        fleet,
+        tx,
+        terminal_id,
+        &event.session_id,
+        runtime_id,
+        child_pid,
+    );
 
     fleet.agents.insert(
         terminal_id.clone(),
@@ -2117,6 +2246,7 @@ fn start_fanout_tailer(
     root_agent_id: &AgentId,
     session_id: &str,
     runtime_id: &str,
+    child_pid: Option<u32>,
 ) -> Option<tauri::async_runtime::JoinHandle<()>> {
     let adapter = fleet
         .adapters
@@ -2125,7 +2255,7 @@ fn start_fanout_tailer(
         .clone();
     let tx = tx.clone();
     let root_agent_id = root_agent_id.clone();
-    let session_id = session_id.to_string();
+    let mut session_id = session_id.to_string();
     // Agent Logs: the same poll also tails tool calls, but
     // only when a hub is listening — without one this loop is exactly the M3 tailer.
     let mut tools = fleet
@@ -2152,6 +2282,24 @@ fn start_fanout_tailer(
         let poll = fanout_poll();
         loop {
             tokio::time::sleep(poll).await;
+
+            if let Some(pid) = child_pid {
+                if let Some(discovered) = adapter.discover_live_session_key(pid) {
+                    if discovered.0 != session_id {
+                        session_id = discovered.0.clone();
+                        if tx
+                            .send(SupervisorMsg::SessionKeyDiscovered {
+                                agent_id: root_agent_id.clone(),
+                                session_key: discovered,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            return; // supervisor gone
+                        }
+                    }
+                }
+            }
 
             let Some(loc) = adapter.locate_transcript(&session_id) else {
                 continue; // transcript not written yet; keep waiting

@@ -56,6 +56,30 @@ describe("useResumeAgent", () => {
     });
   });
 
+  it("resumes a finished AGY root with runtime 'agy' even when defaultAgentRuntime is claude-code", async () => {
+    useAppStore.setState((s) => {
+      s.defaultAgentRuntime = "claude-code";
+      const oldId = asAgentId("old-agy");
+      s.agents[oldId] = {
+        ...wireAgent({ id: oldId, runtime: "agy", status: "done" }),
+        childIds: [],
+        sessionId: null,
+        expanded: false,
+        unread: 0,
+      };
+    });
+    ipc.agentResumeSession.mockResolvedValue("agy-conv-789");
+    const { result } = renderHook(() => useResumeAgent());
+
+    await result.current(asAgentId("old-agy"), "/projects/gazelle");
+
+    expect(ipc.agentResumeSession).toHaveBeenCalledWith("old-agy");
+    expect(launch).toHaveBeenCalledWith("/projects/gazelle", {
+      resumeSessionId: "agy-conv-789",
+      runtime: "agy",
+    });
+  });
+
   it("a refusal is shown in the ended agent's terminal and nothing launches", async () => {
     ipc.agentResumeSession.mockRejectedValue("no-session");
     const { result } = renderHook(() => useResumeAgent());
