@@ -3,7 +3,8 @@
 <p align="center">
   <b>A native desktop cockpit for running many AI coding agents at once.</b><br>
   Real terminals, a live tree of every agent and the sub-agents it spawns, and the tools those
-  agents need — editor, API client, database client, logs and network inspector — in one window.
+  agents need — editor, API client, database client, logs and network inspector — in one window.<br>
+  Runs <b>Claude Code</b> and <b>Gemini (AGY)</b> agents side by side; <b>local LLMs</b> are a work in progress.
 </p>
 
 <p align="center">
@@ -62,7 +63,7 @@ their status, live. Select any node and the terminal, files and branch follow it
 needs you raises a badge through every parent, so you see it even when the tree is collapsed.
 
 <p align="center">
-  <img src="docs/media/01-hero.png" alt="Agent fleet: three root agents across two projects with nested sub-agents in running, waiting, done and error states" width="900">
+  <img src="docs/media/01-hero.png" alt="Agent fleet in two projects: three Claude Code agents with nested sub-agents in running, waiting, done and error states, and an AGY (Gemini) agent" width="900">
 </p>
 
 ## What is inside
@@ -79,7 +80,7 @@ needs you raises a badge through every parent, so you see it even when the tree 
 
 | Feature | Support |
 |---|---|
-| **Agents** | ✅ **Claude Code** (`claude` CLI): launch in a real terminal, live tree of every agent and its sub-agents, running / waiting / done / error status, a badge that climbs to the root when one needs you<br>✅ Agents survive a restart with their session resumed; any past session from the session picker<br>✅ Outside agents: `claude` sessions started outside the IDE are detected and shown<br>✅ Context window of the selected agent, usage limits, metrics dashboard (time, tool calls, tokens)<br>✅ Agents drive the app: the `agent-studio` command in every terminal, also as an MCP server (Settings → **Add Agent Studio to Claude Code**, or `agent-studio mcp install`); `agent-studio help` lists everything<br>🟡 **OpenAI Codex CLI**<br>🟡 **Local models** (Ollama) |
+| **Agents** | ✅ **Claude Code** (`claude` CLI): launch in a real terminal, live tree of every agent and its sub-agents, running / waiting / done / error status, a badge that climbs to the root when one needs you<br>✅ **Gemini · Antigravity CLI** (`agy`): launch in a real terminal from a project's `+` menu, next to your Claude agents, with its own icon in the rail and tabs ([what works](#supported-agents))<br>✅ Default agent in Settings for ⚡ quick-launch, and **Don't ask, always use …** to skip the Claude / AGY menu<br>✅ Each project's agents grouped in the rail, drawn in one of four styles (Settings → **Interface**)<br>✅ Agents survive a restart with their session resumed; any past session from the session picker<br>✅ Outside agents: `claude` sessions started outside the IDE are detected and shown<br>✅ Context window of the selected agent, usage limits, metrics dashboard (time, tool calls, tokens)<br>✅ Agents drive the app: the `agent-studio` command in every terminal, also as an MCP server (Settings → **Add Agent Studio to Claude Code**, or `agent-studio mcp install`); `agent-studio help` lists everything<br>🟡 **OpenAI Codex CLI**<br>🟡 **Local LLMs** (Ollama): work in progress |
 | **Languages** | ✅ Syntax highlighting for 100+ languages, with language detection and file-type icons<br>✅ Go to definition and find usages: Rust, TypeScript / JavaScript, Python, Go, C / C++, Java, Kotlin (through each language's server)<br>✅ Git blame in the editor<br>🟡 Completion and diagnostics |
 | **Files it opens** | ✅ Any text or source file in the editor; undo that survives saving and closing the tab; reload when the file changes on disk<br>✅ Markdown rendered, Mermaid diagrams included, with its source a click away, zoom, pan and search<br>✅ CSV / TSV as a table<br>✅ HTML as a live page, or opened in your browser<br>✅ Images: PNG, JPEG, GIF, WebP, BMP, ICO, AVIF; SVG as a picture or its source |
 | **Grid: panes, tabs and views** | ✅ New terminal, editor, request and database tabs in any pane<br>✅ Split right or down, or drop a tab on a pane edge; resize every split<br>✅ Drag a tab to another pane, or move it to another view<br>✅ Views: a tab that holds a whole layout of panes; create, rename and close them (their tabs move to another view)<br>✅ Tear a tab off into its own window, and move it back to the main window |
@@ -126,7 +127,7 @@ The item then reads **Remove Agent Studio from Claude Code**, which undoes it.
 - The tools only work for agents started in an Agent Studio terminal.
 
 <p align="center">
-  <img src="docs/media/11-claude-code-setting.png" alt="Agent Studio Settings menu with the item Remove Agent Studio from Claude Code and its hint: Added: Claude Code sessions in Agent Studio's terminals can use its database and API tools." width="328">
+  <img src="docs/media/11-claude-code-setting.png" alt="Agent Studio Settings menu: Interface, Focus follows agent, Default agent (Claude or AGY) with Don't ask, always use Claude, and the item Remove Agent Studio from Claude Code with its hint: Added: Claude Code sessions in Agent Studio's terminals can use its database and API tools." width="328">
 </p>
 
 | Area | Commands |
@@ -153,11 +154,26 @@ PowerShell.
 
 ## Supported agents
 
-| Agent | What works |
-|---|---|
-| **Claude Code** (`claude` CLI) | Launch, live status, sub-agent tree, session resume, usage limits, metrics, the [IDE's database and API tools](#agents-use-the-ides-tools) |
+| Agent | What works | Not yet |
+|---|---|---|
+| **Claude Code** (`claude` CLI) | Launch, live status, sub-agent tree, session resume, context window, usage limits, metrics, the [IDE's database and API tools](#agents-use-the-ides-tools) | |
+| **AGY** (Gemini · Antigravity CLI, `agy`) | Launch in a real terminal in any project, side by side with Claude agents; its own icon in the rail and tabs; rename, pin and close like any agent; the default agent for ⚡ if you choose it | Live status, sub-agent tree, session resume, context window and metrics: these come from Claude Code's telemetry today |
+| **Local LLMs** (Ollama) | 🟡 Work in progress | A model running on your machine, launched as an agent next to Claude and AGY |
+
+<img align="right" src="docs/media/12-runtime-picker.png" alt="The agent rail with a payments-service project holding Claude agents and an AGY agent, and a todo-api project whose + menu offers Claude (Claude Code CLI, marked Default) or AGY (Gemini · Antigravity CLI)" width="290">
+
+**Choosing the agent.** A project's `+` asks which agent to start: **Claude** or **AGY**. ⚡ quick-launch
+starts the **Default agent** from Settings.
+
+If you only have one of the two installed, turn on **Don't ask, always use …** under Default agent in
+Settings. The `+` buttons then start your default agent without the menu.
+
+Agent Studio finds `agy` on your `PATH`, in `~/.local/bin`, in `/usr/local/bin`, `/opt/homebrew/bin`
+or `/usr/bin`, or at the path in `AGENTSTUDIO_AGY_BIN`.
 
 Agents plug in through one `AgentAdapter` interface; the next ones are on the [roadmap](#roadmap).
+
+<br clear="right">
 
 ## Install
 
@@ -183,7 +199,7 @@ unsigned: SmartScreen → **More info → Run anyway**. macOS is the tested plat
 Windows builds work but are still being tested, so please
 [open an issue](https://github.com/DanZunder91/AgentStudioIDE/issues) if something looks off.
 
-**Build from source.** You need Rust (stable), Node 22 or newer, and the `claude` CLI, plus:
+**Build from source.** You need Rust (stable), Node 22 or newer, and an agent CLI (`claude`, `agy` or both), plus:
 
 - macOS: Xcode Command Line Tools
 - Linux (Debian/Ubuntu): `libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf`
@@ -231,8 +247,8 @@ GitHub Releases.
 - [ ] **Linux and Windows, fully tested** — both build and run today; they need more hands-on use
       before they are marked as tested like macOS
 - [ ] **Next iteration: more agents** — OpenAI (Codex CLI) and local models through Ollama, behind
-      the same `AgentAdapter` interface: launch, live status, sub-agent tree and metrics, as Claude
-      Code has today
+      the same `AgentAdapter` interface; and for AGY, live status, the sub-agent tree and metrics, as
+      Claude Code has today
 - [ ] **Code signing and auto-update** — macOS builds are ad-hoc signed; Developer ID signing and
       notarization switch on when the Apple secrets are added. Windows installers are unsigned
 - [ ] **Code intelligence** — completion and diagnostics; today it is go-to-definition and find
@@ -251,7 +267,7 @@ GitHub Releases.
 | Editor | CodeMirror 6 + Shiki |
 
 Agents run in real terminals, and the tree is rebuilt from Claude Code's own telemetry
-(transcripts and hooks). Terminal output goes straight from the PTY to the terminal emulator and
+(transcripts and hooks). Each agent CLI plugs in as an `AgentAdapter` (`claude`, `agy`). Terminal output goes straight from the PTY to the terminal emulator and
 never passes through React state, so a noisy agent cannot stall the UI.
 
 One command runs every quality gate locally — type check, lint, unit and browser tests with
