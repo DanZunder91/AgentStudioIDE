@@ -6,6 +6,7 @@
 // JS wire contract is the `#[tauri::command]` surface in `supervisor::commands`, not this.
 pub mod agent;
 pub mod agent_ctl;
+pub mod agy_usage;
 pub mod api_store;
 pub mod browser_open;
 pub mod build_info;
@@ -342,6 +343,7 @@ pub fn run() {
             grpc_reflect,
             grpc_send,
             usage::claude_usage,
+            agy_usage::agy_usage,
             context_usage::context_usage,
             metrics::claude_metrics,
             // Agent Village: the `claude` sessions running OUTSIDE the IDE, read-only

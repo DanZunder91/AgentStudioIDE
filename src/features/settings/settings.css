@@ -310,3 +310,12 @@
   font-weight: 400;
   color: var(--text-dim);
 }
+
+/* The Interface item names both sub-pages' choices, one per line. */
+.settings-menu__hint-line {
+  display: block;
+}
+/* The note under the Usage choices: what happens with only one agent installed. */
+.settings-menu__footnote {
+  margin-top: 4px;
+}

@@ -52,6 +52,9 @@ export interface LayoutPrefs {
   /** How the agent rail draws projects (`railGroupStyle.ts`). A plain string, not the union, so a
    * newer build's value round-trips untouched instead of failing to load. */
   railGroupStyle?: string | null;
+  /** How the usage footer lays out Claude and AGY (`usageFooterStyle.ts`); a plain string for the
+   * same reason as `railGroupStyle`. */
+  usageFooterStyle?: string | null;
   collapsedApiFolders?: string[];
   /** The center layout: every view in bar order with its name and panes. Empty means nothing was
    * persisted, and the store keeps its boot view. */
@@ -69,6 +72,7 @@ export const EMPTY_LAYOUT_PREFS: LayoutPrefs = {
   defaultAgentRuntime: null,
   alwaysUseDefaultAgent: false,
   railGroupStyle: null,
+  usageFooterStyle: null,
   collapsedApiFolders: [],
   views: [],
   activeViewId: null,
@@ -87,6 +91,7 @@ export async function loadLayoutPrefs(): Promise<LayoutPrefs> {
       defaultAgentRuntime: prefs.defaultAgentRuntime ?? null,
       alwaysUseDefaultAgent: prefs.alwaysUseDefaultAgent ?? false,
       railGroupStyle: prefs.railGroupStyle ?? null,
+      usageFooterStyle: prefs.usageFooterStyle ?? null,
       collapsedApiFolders: prefs.collapsedApiFolders ?? [],
       views: prefs.views ?? [],
       activeViewId: prefs.activeViewId ?? null,

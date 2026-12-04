@@ -29,6 +29,7 @@ describe("loadLayoutPrefs", () => {
       defaultAgentRuntime: "agy",
       alwaysUseDefaultAgent: true,
       railGroupStyle: null,
+      usageFooterStyle: null,
       collapsedApiFolders: ["f-1"],
       views: [],
       activeViewId: null,
@@ -46,6 +47,7 @@ describe("loadLayoutPrefs", () => {
       defaultAgentRuntime: null,
       alwaysUseDefaultAgent: false,
       railGroupStyle: null,
+      usageFooterStyle: null,
       collapsedApiFolders: [],
       views: [],
       activeViewId: null,
@@ -69,6 +71,8 @@ describe("loadLayoutPrefs", () => {
       // …and one written before the project styles existed has no style (the store
       // reads null as the default, Framed card).
       railGroupStyle: null,
+      // …and one written before the usage footer styles existed has none either.
+      usageFooterStyle: null,
       // A prefs file written before saved-request folders existed omits this too.
       collapsedApiFolders: [],
       // …and one written before the center layout was persisted omits these.
@@ -138,6 +142,15 @@ describe("loadLayoutPrefs — project style", () => {
     for (const railGroupStyle of ["pinned", "orbit"]) {
       invoke.mockResolvedValue({ folderOrder: [], railGroupStyle });
       await expect(loadLayoutPrefs()).resolves.toMatchObject({ railGroupStyle });
+    }
+  });
+});
+
+describe("loadLayoutPrefs — usage footer style", () => {
+  it("passes the persisted style through as written, even one this build does not know", async () => {
+    for (const usageFooterStyle of ["tabs", "matrix"]) {
+      invoke.mockResolvedValue({ folderOrder: [], usageFooterStyle });
+      await expect(loadLayoutPrefs()).resolves.toMatchObject({ usageFooterStyle });
     }
   });
 });

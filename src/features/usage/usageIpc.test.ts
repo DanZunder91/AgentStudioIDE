@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { installTauriMock, type TauriMock } from "../../test/tauri-mock";
-import { claudeUsage } from "./usageIpc";
+import { agyUsage, claudeUsage } from "./usageIpc";
 import type { UsageSnapshot } from "./usageTypes";
 
 const SNAPSHOT: UsageSnapshot = {
@@ -48,5 +48,14 @@ describe("usageIpc", () => {
     ipc.handle("claude_usage", () => Promise.reject("no-credentials"));
 
     await expect(claudeUsage()).rejects.toBe("no-credentials");
+  });
+
+  it("invokes agy_usage with no arguments and passes its rejection through untouched", async () => {
+    ipc.handle("agy_usage", () => SNAPSHOT);
+    await expect(agyUsage()).resolves.toEqual(SNAPSHOT);
+    expect(ipc.lastCall("agy_usage")).toEqual({});
+
+    ipc.handle("agy_usage", () => Promise.reject("cli-missing: the agy CLI could not be found"));
+    await expect(agyUsage()).rejects.toBe("cli-missing: the agy CLI could not be found");
   });
 });

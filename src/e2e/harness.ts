@@ -56,6 +56,18 @@ export const CANNED_USAGE = {
   fetchedAtMs: 1_785_200_000_000,
 };
 
+/** Canned `agy_usage` for the tests that show Claude and AGY together: one full window (with a
+ * reset) and the rest in the ok band. By default the harness answers `cli-missing` instead. */
+export const CANNED_AGY_USAGE = {
+  windows: [
+    { key: "gemini-5h", label: "Gemini · 5h", usedPct: 100, resetsAtMs: 1_785_204_020_000 },
+    { key: "gemini-week", label: "Gemini · week", usedPct: 36, resetsAtMs: 1_785_600_000_000 },
+    { key: "claude-gpt-5h", label: "Claude/GPT · 5h", usedPct: 0, resetsAtMs: null },
+    { key: "claude-gpt-week", label: "Claude/GPT · week", usedPct: 0, resetsAtMs: null },
+  ],
+  fetchedAtMs: 1_785_200_000_000,
+};
+
 /** Canned `context_usage` (Metrics → "Context window"): 290.7k of a 1m window; fixed
  * `measuredAtMs` like {@link CANNED_USAGE}. */
 export const CANNED_CONTEXT_USAGE: ContextUsage = {
@@ -294,6 +306,8 @@ export function installE2EHarness(): E2EHarness {
     // ── usage strip ──
     // Polled on every <App/> render; canned so layout tests measure the normal, not error, state.
     .handle("claude_usage", () => CANNED_USAGE)
+    // AGY not installed: the one-agent footer, as on most machines. A test opts in with CANNED_AGY_USAGE.
+    .handle("agy_usage", () => Promise.reject("cli-missing: the agy CLI could not be found"))
 
     // ── context window (Metrics card) ──
     // Args `{ agentId }` (Rust resolves session + cwd); canned like `claude_usage`.

@@ -109,6 +109,11 @@ import {
   parseRailGroupStyle,
   type RailGroupStyle,
 } from "../features/fleet/railGroupStyle";
+import {
+  DEFAULT_USAGE_FOOTER_STYLE,
+  parseUsageFooterStyle,
+  type UsageFooterStyle,
+} from "../features/usage/usageFooterStyle";
 // Pin registry effects, aliased to avoid the `pinAgent`/`unpinAgent` action names; run in wrappers,
 // never in a producer. Both swallow their own failure.
 import {
@@ -278,6 +283,7 @@ export function layoutPrefsBlob(s: AppStore): LayoutPrefs {
     defaultAgentRuntime: s.defaultAgentRuntime,
     alwaysUseDefaultAgent: s.alwaysUseDefaultAgent,
     railGroupStyle: s.railGroupStyle,
+    usageFooterStyle: s.usageFooterStyle,
     collapsedApiFolders: [...s.collapsedApiFolders],
     views: center.views,
     activeViewId: center.activeViewId,
@@ -747,6 +753,9 @@ export interface WorkspaceState {
   /** How the agent rail draws a project (Settings → Interface → Project groups); persisted with
    * the rail prefs, unknown values read as the default ("card"). */
   railGroupStyle: RailGroupStyle;
+  /** How the usage footer lays out Claude and AGY together (Settings → Interface → Usage);
+   * persisted with the rail prefs, unknown values read as the default ("summary"). */
+  usageFooterStyle: UsageFooterStyle;
 }
 
 export interface WorkspaceActions {
@@ -780,6 +789,8 @@ export interface WorkspaceActions {
   setAlwaysUseDefaultAgent(on: boolean): void;
   /** Choose how the agent rail draws projects, and persist it. */
   setRailGroupStyle(style: RailGroupStyle): void;
+  /** Choose how the usage footer lays out Claude and AGY, and persist it. */
+  setUsageFooterStyle(style: UsageFooterStyle): void;
   /** Boot only: seed folder order, both collapse sets and the Settings prefs; no persist. */
   applyLayoutPrefs(prefs: LayoutPrefs): void;
 }
@@ -2810,6 +2821,7 @@ function initialWorkspaceState(): WorkspaceState {
     defaultAgentRuntime: DEFAULT_AGENT_RUNTIME,
     alwaysUseDefaultAgent: false,
     railGroupStyle: DEFAULT_RAIL_GROUP_STYLE,
+    usageFooterStyle: DEFAULT_USAGE_FOOTER_STYLE,
   };
 }
 
@@ -4866,6 +4878,13 @@ export const useAppStore = create<AppStore>()(
           persistLayoutPrefs(get);
         },
 
+        setUsageFooterStyle: (style) => {
+          set((s) => {
+            s.usageFooterStyle = style;
+          });
+          persistLayoutPrefs(get);
+        },
+
         applyLayoutPrefs: (prefs) =>
           set((s) => {
             // Pure reconcile — seed from the persisted store, no persist (this IS
@@ -4880,6 +4899,7 @@ export const useAppStore = create<AppStore>()(
             // An older file has no style (null/absent), a newer build's may be one this
             // build does not know: both read as the default.
             s.railGroupStyle = parseRailGroupStyle(prefs.railGroupStyle);
+            s.usageFooterStyle = parseUsageFooterStyle(prefs.usageFooterStyle);
             // `?? []` for the same reason `focusFollowsAgent` has `?? false`: a prefs
             // file written by a build before this field existed simply omits it.
             s.collapsedApiFolders = new Set(prefs.collapsedApiFolders ?? []);

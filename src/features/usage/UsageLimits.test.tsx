@@ -1,11 +1,14 @@
-/** Only `./usageStore` is mocked (it owns the IPC seam and a live poll); `./usageFormat` is pure
- * and real, so assertions are on the string a user reads. Fixture times avoid bucket boundaries. */
+/** Only the two stores are mocked (they own the IPC seam and a live poll); `./usageFormat` is pure
+ * and real, so assertions are on the string a user reads. AGY defaults to "not installed", the
+ * one-agent footer; fixture times avoid bucket boundaries. */
 
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { describeUsageError } from "./usageFormat";
+import { useAppStore } from "../../app/store";
+import { describeUsageError, NO_AGENT_CLI } from "./usageFormat";
+import type { UsageFooterStyle } from "./usageFooterStyle";
 import type { UsageErrorCode, UsageSnapshot, UsageWindow } from "./usageTypes";
 import { UsageLimits } from "./UsageLimits";
 
@@ -31,6 +34,18 @@ vi.mock("./usageStore", () => ({
   // store itself (the fixtures are set before render).
   useUsageStore: (select: (s: FakeState) => unknown) => select(mocks.state),
   startUsagePolling: mocks.startUsagePolling,
+}));
+
+const agy = vi.hoisted(() => {
+  const stop = vi.fn();
+  const refresh = vi.fn(() => Promise.resolve());
+  const startAgyUsagePolling = vi.fn(() => stop);
+  return { stop, refresh, startAgyUsagePolling, state: {} as FakeState };
+});
+
+vi.mock("./agyUsageStore", () => ({
+  useAgyUsageStore: (select: (s: FakeState) => unknown) => select(agy.state),
+  startAgyUsagePolling: agy.startAgyUsagePolling,
 }));
 
 /* ── fixtures ─────────────────────────────────────────────────────────────── */
@@ -65,7 +80,15 @@ const refreshButton = () => screen.getByRole("button", { name: "Refresh usage li
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.state = { snapshot: null, error: null, loading: false, refresh: mocks.refresh };
+  agy.state = { snapshot: null, error: "cli-missing", loading: false, refresh: agy.refresh };
+  setStyle("summary");
 });
+
+function setStyle(style: UsageFooterStyle): void {
+  useAppStore.setState((s) => {
+    s.usageFooterStyle = style;
+  });
+}
 
 // Only the clock tests install fake timers; this makes leaking them impossible.
 afterEach(() => {
@@ -136,7 +159,8 @@ describe("UsageLimits — rows", () => {
       "seven_day",
       "seven_day_fable",
     ]);
-    expect(chips().map((c) => c.textContent)).toEqual(["24% used", "63% used", "96% used"]);
+    // "%" alone: the footer is narrow, and the chip's accessible name keeps "used".
+    expect(chips().map((c) => c.textContent)).toEqual(["24%", "63%", "96%"]);
   });
 
   it("renders whatever windows arrive — not three, and not a known key set", () => {
@@ -149,7 +173,7 @@ describe("UsageLimits — rows", () => {
     // Two rows, weekly-first because that is the order the data came in.
     expect(rows()).toHaveLength(2);
     expect(labelsInOrder()).toEqual(["Sonnet 9", "Current session"]);
-    expect(screen.getByText("7% used")).toBeInTheDocument();
+    expect(screen.getByText("7%")).toBeInTheDocument();
   });
 });
 
@@ -177,7 +201,7 @@ describe("UsageLimits — tone bands (thresholds: <60 ok, 60+ warn, 90+ danger)"
     // number, and this is the one place the two can visibly disagree.
     mocks.state.snapshot = snap([win({ usedPct: 89.9 })]);
     render(<UsageLimits />);
-    expect(chips()[0]).toHaveTextContent("90% used");
+    expect(chips()[0]).toHaveTextContent("90%");
     expect(chips()[0]).toHaveAttribute("data-tone", "warn");
   });
 
@@ -187,7 +211,7 @@ describe("UsageLimits — tone bands (thresholds: <60 ok, 60+ warn, 90+ danger)"
     expect(chips().map((c) => c.getAttribute("data-tone"))).toEqual(["ok", "warn", "danger"]);
   });
 
-  it("renders no progress bar (the number is the only signal)", () => {
+  it("renders no progress bar unless the Bars style is chosen", () => {
     mocks.state.snapshot = snap(threeWindows());
     const { container } = render(<UsageLimits />);
     expect(screen.queryByRole("progressbar")).toBeNull();
@@ -266,9 +290,9 @@ describe("UsageLimits — states", () => {
     const timedOut = screen.getByTestId("usage-error").textContent;
     expect(timedOut).toBe(describeUsageError("timeout"));
 
-    mocks.state.error = "cli-missing";
+    mocks.state.error = "cli-failed";
     rerender(<UsageLimits />);
-    expect(screen.getByTestId("usage-error").textContent).toBe(describeUsageError("cli-missing"));
+    expect(screen.getByTestId("usage-error").textContent).toBe(describeUsageError("cli-failed"));
     expect(screen.getByTestId("usage-error").textContent).not.toBe(timedOut);
   });
 
@@ -279,7 +303,7 @@ describe("UsageLimits — states", () => {
 
     // The numbers survive a failed refresh.
     expect(rows()).toHaveLength(3);
-    expect(screen.getByText("24% used")).toBeInTheDocument();
+    expect(screen.getByText("24%")).toBeInTheDocument();
 
     // …but they are not passed off as live.
     const stale = screen.getByTestId("usage-stale");
@@ -405,7 +429,7 @@ describe("UsageLimits — reset time on hover/focus", () => {
     await user.hover(chip);
     expect(screen.queryByRole("tooltip")).toBeNull();
     // The number itself is unaffected.
-    expect(chip).toHaveTextContent("63% used");
+    expect(chip).toHaveTextContent("63%");
 
     await user.tab();
     expect(refreshButton()).toHaveFocus();
@@ -433,6 +457,380 @@ describe("UsageLimits — accessible names", () => {
   it("keeps the visible chip text short — the aria-label carries the context", () => {
     mocks.state.snapshot = snap(threeWindows());
     render(<UsageLimits />);
-    expect(chips()[0].textContent).toBe("24% used");
+    expect(chips()[0].textContent).toBe("24%");
+  });
+});
+
+/* ── Claude + AGY ─────────────────────────────────────────────────────────── */
+
+function claudeWindows(): UsageWindow[] {
+  return [
+    win({ key: "current-session", label: "Current session", usedPct: 22, resetsAtMs: null }),
+    win({ key: "current-week-all-models", label: "All models", usedPct: 20, resetsAtMs: null }),
+    win({ key: "current-week-fable", label: "Fable", usedPct: 0, resetsAtMs: null }),
+  ];
+}
+
+function agyWindows(now = Date.now()): UsageWindow[] {
+  return [
+    win({ key: "gemini-5h", label: "Gemini · 5h", usedPct: 100, resetsAtMs: now + HOUR + 7 * MINUTE + 30_000 }),
+    win({ key: "gemini-week", label: "Gemini · week", usedPct: 36, resetsAtMs: now + 50 * HOUR }),
+    win({ key: "claude-gpt-5h", label: "Claude/GPT · 5h", usedPct: 0, resetsAtMs: null }),
+    win({ key: "claude-gpt-week", label: "Claude/GPT · week", usedPct: 0, resetsAtMs: null }),
+  ];
+}
+
+function bothDetected(): void {
+  mocks.state.snapshot = snap(claudeWindows());
+  agy.state.error = null;
+  agy.state.snapshot = snap(agyWindows());
+}
+
+const panel = () => screen.getByTestId("usage-panel");
+const providers = () => screen.queryAllByTestId("usage-provider");
+const rowsOf = (provider: string) =>
+  rows().filter((r) => r.getAttribute("data-provider") === provider);
+
+describe("UsageLimits — which agents show (auto-detected)", () => {
+  it("polls both CLIs on mount and stops both on unmount", () => {
+    const { unmount } = render(<UsageLimits />);
+    expect(mocks.startUsagePolling).toHaveBeenCalledTimes(1);
+    expect(agy.startAgyUsagePolling).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
+    expect(agy.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["cli-missing", "not-signed-in"] as const)(
+    "AGY %s: hidden, and the footer is the one-agent list",
+    (code) => {
+      mocks.state.snapshot = snap(claudeWindows());
+      agy.state.error = code;
+      render(<UsageLimits />);
+
+      expect(panel()).toHaveAttribute("data-layout", "single");
+      expect(providers()).toEqual([]);
+      expect(rows()).toHaveLength(3);
+      expect(screen.queryByText(/AGY|agy/)).toBeNull();
+    },
+  );
+
+  it("Claude not installed, AGY signed in: AGY alone, as the one-agent list", () => {
+    mocks.state.error = "cli-missing";
+    agy.state.error = null;
+    agy.state.snapshot = snap(agyWindows());
+    render(<UsageLimits />);
+
+    expect(panel()).toHaveAttribute("data-layout", "single");
+    expect(labelsInOrder()).toEqual([
+      "Gemini · 5h",
+      "Gemini · week",
+      "Claude/GPT · 5h",
+      "Claude/GPT · week",
+    ]);
+    expect(screen.queryByTestId("usage-error")).toBeNull();
+  });
+
+  it.each(["cli-missing", "not-signed-in"] as const)(
+    "AGY %s after a reading: hidden, not left on screen as stale numbers",
+    (code) => {
+      bothDetected();
+      agy.state.error = code;
+      render(<UsageLimits />);
+      expect(panel()).toHaveAttribute("data-layout", "single");
+      expect(rowsOf("agy")).toEqual([]);
+      expect(screen.queryByTestId("usage-stale")).toBeNull();
+    },
+  );
+
+  it("neither CLI found: one sentence naming both", () => {
+    mocks.state.error = "cli-missing";
+    render(<UsageLimits />);
+    expect(screen.getByTestId("usage-error")).toHaveTextContent(NO_AGENT_CLI);
+  });
+
+  it("a signed-out AGY with no Claude says how to sign in to AGY", () => {
+    mocks.state.error = "cli-missing";
+    agy.state.error = "not-signed-in";
+    render(<UsageLimits />);
+    expect(screen.getByTestId("usage-error")).toHaveTextContent(
+      describeUsageError("not-signed-in", "agy"),
+    );
+  });
+
+  it("still asking AGY while Claude is not installed: the placeholder, not an error", () => {
+    mocks.state.error = "cli-missing";
+    agy.state.error = null;
+    render(<UsageLimits />);
+    expect(screen.getByTestId("usage-placeholder")).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-error")).toBeNull();
+  });
+
+  it("an installed AGY that fails is shown with its own sentence, beside Claude's numbers", () => {
+    mocks.state.snapshot = snap(claudeWindows());
+    agy.state.error = "timeout";
+    setStyle("stacked");
+    render(<UsageLimits />);
+
+    expect(panel()).toHaveAttribute("data-layout", "stacked");
+    expect(providers().map((p) => p.getAttribute("data-provider"))).toEqual(["claude", "agy"]);
+    expect(screen.getByTestId("usage-error")).toHaveTextContent(describeUsageError("timeout", "agy"));
+    expect(rowsOf("claude")).toHaveLength(3);
+  });
+
+  it("the refresh button refreshes both agents", async () => {
+    bothDetected();
+    render(<UsageLimits />);
+    await userEvent.setup().click(refreshButton());
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(agy.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("is busy while either agent is being read", () => {
+    bothDetected();
+    agy.state.loading = true;
+    render(<UsageLimits />);
+    expect(refreshButton()).toBeDisabled();
+  });
+
+  it("'Updated' is the OLDER of the two readings, so it is true of every number shown", () => {
+    bothDetected();
+    mocks.state.snapshot = snap(claudeWindows(), Date.now());
+    agy.state.snapshot = snap(agyWindows(), Date.now() - 4 * MINUTE);
+    render(<UsageLimits />);
+    expect(screen.getByTestId("usage-updated")).toHaveTextContent("Updated 4 min ago");
+  });
+
+  it("a failed AGY refresh marks only AGY's numbers stale", () => {
+    bothDetected();
+    agy.state.error = "cli-failed";
+    setStyle("stacked");
+    render(<UsageLimits />);
+
+    expect(screen.getByTestId("usage-stale")).toBeInTheDocument();
+    const [claude, agyGroup] = providers();
+    expect(claude.className).not.toContain("usage__group--stale");
+    expect(agyGroup.className).toContain("usage__group--stale");
+    expect(panel().className).not.toContain("usage--stale");
+  });
+});
+
+describe("UsageLimits — Summary (the default)", () => {
+  const summaries = () => screen.getAllByTestId("usage-summary");
+
+  it("a reading with no limits in it stays closed, with no period chips", () => {
+    bothDetected();
+    mocks.state.snapshot = snap([]);
+    render(<UsageLimits />);
+    expect(summaries()[0]).toHaveAttribute("aria-expanded", "false");
+    expect(summaries()[0].querySelectorAll('[data-testid="usage-period-chip"]')).toHaveLength(0);
+  });
+
+  it("is the layout when both agents are detected and no style was chosen", () => {
+    bothDetected();
+    render(<UsageLimits />);
+    expect(panel()).toHaveAttribute("data-layout", "summary");
+    expect(summaries()).toHaveLength(2);
+  });
+
+  it("one line per agent with its 5h and week peaks", () => {
+    bothDetected();
+    render(<UsageLimits />);
+    const [claude, agyLine] = summaries();
+    expect(claude).toHaveAccessibleName("Claude usage: 5h 22% used, week 20% used");
+    expect(agyLine).toHaveAccessibleName("AGY usage: 5h 100% used, week 36% used");
+    const periodChips = screen.getAllByTestId("usage-period-chip");
+    expect(periodChips.map((c) => c.textContent)).toEqual(["5h22%", "wk20%", "5h100%", "wk36%"]);
+    expect(periodChips.map((c) => c.getAttribute("data-tone"))).toEqual([
+      "ok",
+      "ok",
+      "danger",
+      "ok",
+    ]);
+  });
+
+  it("opens by itself for an agent with a limit at 90% or more, and stays shut otherwise", () => {
+    bothDetected();
+    render(<UsageLimits />);
+    const [claude, agyLine] = summaries();
+    expect(claude).toHaveAttribute("aria-expanded", "false");
+    expect(agyLine).toHaveAttribute("aria-expanded", "true");
+    expect(rowsOf("claude")).toEqual([]);
+    expect(rowsOf("agy")).toHaveLength(4);
+  });
+
+  it("a click toggles either line, over the automatic choice too", async () => {
+    const user = userEvent.setup();
+    bothDetected();
+    render(<UsageLimits />);
+
+    await user.click(summaries()[0]);
+    expect(summaries()[0]).toHaveAttribute("aria-expanded", "true");
+    expect(rowsOf("claude")).toHaveLength(3);
+
+    await user.click(summaries()[1]);
+    expect(summaries()[1]).toHaveAttribute("aria-expanded", "false");
+    expect(rowsOf("agy")).toEqual([]);
+  });
+
+  it("an open line's button controls the list it opened", () => {
+    bothDetected();
+    render(<UsageLimits />);
+    const agyLine = summaries()[1];
+    const list = document.getElementById(agyLine.getAttribute("aria-controls") ?? "");
+    expect(list).not.toBeNull();
+    expect(list?.querySelectorAll('[data-testid="usage-row"]')).toHaveLength(4);
+  });
+
+  it("an agent whose keys name no period gets one peak chip", () => {
+    bothDetected();
+    agy.state.snapshot = snap([win({ key: "extra", label: "Extra", usedPct: 12 })]);
+    render(<UsageLimits />);
+    const chipsOfAgy = providers()[1].querySelectorAll('[data-testid="usage-period-chip"]');
+    expect([...chipsOfAgy].map((c) => c.textContent)).toEqual(["12%"]);
+  });
+});
+
+describe("UsageLimits — Stacked", () => {
+  it("a headed section per agent with every limit, named for screen readers", () => {
+    bothDetected();
+    setStyle("stacked");
+    render(<UsageLimits />);
+
+    expect(screen.getByRole("group", { name: "Claude" })).toBe(providers()[0]);
+    expect(screen.getByRole("group", { name: "AGY" })).toBe(providers()[1]);
+    expect(rowsOf("claude")).toHaveLength(3);
+    expect(rowsOf("agy")).toHaveLength(4);
+    expect(screen.getByLabelText("AGY Gemini · 5h: 100% used")).toHaveTextContent("100%");
+    expect(screen.getByLabelText("Claude Current session: 22% used")).toHaveTextContent("22%");
+  });
+
+  it("shows when a full limit comes back, beside it and only there", () => {
+    bothDetected();
+    setStyle("stacked");
+    render(<UsageLimits />);
+    const resets = screen.getAllByTestId("usage-resets");
+    expect(resets).toHaveLength(1);
+    expect(resets[0]).toHaveTextContent("resets 1h 7m");
+    expect(resets[0].closest('[data-testid="usage-row"]')).toHaveAttribute(
+      "data-usage-key",
+      "gemini-5h",
+    );
+  });
+
+  it("keeps tooltips apart across agents: one open at a time", async () => {
+    const user = userEvent.setup();
+    bothDetected();
+    setStyle("stacked");
+    render(<UsageLimits />);
+    await user.hover(screen.getByLabelText("AGY Gemini · 5h: 100% used"));
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Resets in 1 hr 7 min");
+    await user.hover(screen.getByLabelText("AGY Gemini · week: 36% used"));
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/^Resets /);
+  });
+});
+
+describe("UsageLimits — Tabs", () => {
+  const tabs = () => screen.getAllByRole("tab");
+
+  it("one tab per agent showing its peak; Claude first and selected", () => {
+    bothDetected();
+    setStyle("tabs");
+    render(<UsageLimits />);
+
+    expect(screen.getByRole("tablist", { name: "Usage by agent" })).toBeInTheDocument();
+    expect(tabs().map((t) => t.textContent)).toEqual(["Claude22%", "AGY100%"]);
+    expect(tabs()[1].querySelector(".usage__tab-peak")).toHaveAttribute("data-tone", "danger");
+    expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs()[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs()[1]).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Claude22%");
+    expect(rowsOf("claude")).toHaveLength(3);
+    expect(rowsOf("agy")).toEqual([]);
+  });
+
+  it("a click switches the panel to that agent", async () => {
+    const user = userEvent.setup();
+    bothDetected();
+    setStyle("tabs");
+    render(<UsageLimits />);
+    await user.click(tabs()[1]);
+    expect(tabs()[1]).toHaveAttribute("aria-selected", "true");
+    expect(rowsOf("agy")).toHaveLength(4);
+    expect(rowsOf("claude")).toEqual([]);
+  });
+
+  it("arrow keys move the selection and the focus, wrapping around", async () => {
+    const user = userEvent.setup();
+    bothDetected();
+    setStyle("tabs");
+    render(<UsageLimits />);
+    tabs()[0].focus();
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs()[1]).toHaveFocus();
+    expect(tabs()[1]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs()[0]).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs()[1]).toHaveFocus();
+  });
+
+  it("other keys leave the selection where it is", async () => {
+    const user = userEvent.setup();
+    bothDetected();
+    setStyle("tabs");
+    render(<UsageLimits />);
+    tabs()[0].focus();
+    await user.keyboard("{ArrowDown}{End}");
+    expect(tabs()[0]).toHaveFocus();
+    expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("an agent with no reading yet: its tab shows no peak, its panel says why", async () => {
+    const user = userEvent.setup();
+    mocks.state.snapshot = snap(claudeWindows());
+    agy.state.error = "timeout";
+    setStyle("tabs");
+    render(<UsageLimits />);
+    expect(tabs().map((t) => t.textContent)).toEqual(["Claude22%", "AGY"]);
+    await user.click(tabs()[1]);
+    expect(screen.getByTestId("usage-error")).toHaveTextContent(describeUsageError("timeout", "agy"));
+  });
+});
+
+describe("UsageLimits — Bars", () => {
+  it("a bar per limit, as wide as its use, in its tone", () => {
+    bothDetected();
+    setStyle("bars");
+    render(<UsageLimits />);
+
+    const bars = screen.getAllByTestId("usage-bar");
+    expect(bars).toHaveLength(7);
+    const fills = bars.map((b) => b.querySelector<HTMLElement>(".usage__bar-fill"));
+    expect(fills.map((f) => f?.style.width)).toEqual(["22%", "20%", "0%", "100%", "36%", "0%", "0%"]);
+    expect(fills[3]).toHaveAttribute("data-tone", "danger");
+    expect(bars.every((b) => b.getAttribute("aria-hidden") === "true")).toBe(true);
+  });
+
+  it("keeps its bars with one agent; the other styles fall back to the plain list", () => {
+    mocks.state.snapshot = snap(claudeWindows());
+    setStyle("bars");
+    const { unmount } = render(<UsageLimits />);
+    expect(screen.getAllByTestId("usage-bar")).toHaveLength(3);
+    unmount();
+
+    for (const style of ["summary", "stacked", "tabs"] as const) {
+      setStyle(style);
+      const view = render(<UsageLimits />);
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.queryAllByTestId("usage-summary")).toEqual([]);
+      expect(screen.queryAllByTestId("usage-bar")).toEqual([]);
+      expect(rows()).toHaveLength(3);
+      view.unmount();
+    }
   });
 });

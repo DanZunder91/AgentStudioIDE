@@ -12,6 +12,7 @@ import {
   type LayoutState,
 } from "../app/store";
 import { DEFAULT_RAIL_GROUP_STYLE } from "../features/fleet/railGroupStyle";
+import { DEFAULT_USAGE_FOOTER_STYLE } from "../features/usage/usageFooterStyle";
 import { DEFAULT_AGENT_RUNTIME } from "../features/fleet/runtimes";
 import type {
   LeafNode,
@@ -46,6 +47,7 @@ export function resetStore(): void {
     s.defaultAgentRuntime = DEFAULT_AGENT_RUNTIME;
     s.alwaysUseDefaultAgent = false;
     s.railGroupStyle = DEFAULT_RAIL_GROUP_STYLE;
+    s.usageFooterStyle = DEFAULT_USAGE_FOOTER_STYLE;
     s.recentProjects = [];
     s.browseRoots = [];
     s.editors = {};
