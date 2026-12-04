@@ -1,17 +1,6 @@
-/**
- * Fictional data for the "agents drive Agent Studio" database shot (09-agent-db-tools).
- *
- * A Claude Code agent in an Agent Studio terminal answers "which API keys hit the rate limit
- * most today?" with the `agent-studio db …` command. Two halves, kept consistent:
- * - what the agent reads in its terminal: each reply copied from the Rust formats
- *   (`agent_ctl/commands/db.rs` `DbConnectReport::message`, `db_browse.rs` `schema`,
- *   `db_run.rs` `QueryReport::message` and `table`);
- * - what Rust emits to the webview for the same calls (`dbConnection`, `dbQueryRun`), which the
- *   shot feeds to the app's own agent-ctl dispatcher.
- *
- * Same made-up `todo_api` Postgres as the other shots (panelFixtures.ts `DB_CONN`). No real
- * hosts, people or secrets; the URL has no password.
- */
+/** Fictional data for README shot 09: the replies an agent reads from `agent-studio db …` (copied from
+ * `agent_ctl/commands/db.rs`, `db_browse.rs`, `db_run.rs`) and the matching webview events, kept
+ * consistent. Same made-up `todo_api` Postgres as `DB_CONN`; no real hosts or secrets, no password. */
 import type { DbConnection, DbNode, DbResultSet } from "../../src/features/db/types";
 import { c } from "./fixtures";
 import { DB_CONN } from "./panelFixtures";
@@ -19,11 +8,8 @@ import { DB_CONN } from "./panelFixtures";
 /** The URL the agent passes to `db connect` (read from the project's .env.example). */
 export const AGENT_DB_URL = "postgres://dev@localhost:5432/todo_api";
 
-/**
- * The connection `db connect` saves: the todo-api database as the URL describes it. Read-only
- * (every agent-added connection is), no Vault reference (the URL carried no password), and the
- * credential-free URL kept, as Rust's `input_from_parsed` does.
- */
+/** The connection `db connect` saves: read-only (as every agent-added one is), no Vault reference (no
+ * password in the URL), and the credential-free URL kept, as Rust's `input_from_parsed` does. */
 export const AGENT_DB_CONN: DbConnection = {
   ...DB_CONN,
   passwordRef: "",
@@ -68,11 +54,8 @@ export const AGENT_RESULT: DbResultSet = {
   notice: null,
 };
 
-/**
- * The columns of `rate_limit_events`, as Rust's Postgres tree lists them (`DbNode::column`: the
- * server's `format_type` spelling, `· not null` when it is). The DB panel's tree and the agent's
- * `db schema` reply are both read from this one level.
- */
+/** `rate_limit_events`' columns as Rust's Postgres tree lists them (`format_type` spelling, `· not
+ * null`). The DB panel's tree and the agent's `db schema` reply both read this one level. */
 const eventsRef = { kind: "table", database: "todo_api", schema: "public", name: "rate_limit_events" } as DbNode["nodeRef"];
 export const RATE_LIMIT_EVENTS_COLUMNS: DbNode[] = [
   ["id", "bigint · not null"],
@@ -147,10 +130,8 @@ function wrap(src: string, width: number): string[] {
   return out;
 }
 
-/**
- * One transcript item: `marker` on its first line (its visible width is the indent every other
- * line takes), each of the text's own lines wrapped to the terminal, `paint` coloring a line.
- */
+/** One transcript item: `marker` on its first line (its width indents the rest), each text line
+ * wrapped to the terminal, `paint` coloring a line. */
 function item(
   marker: string,
   indent: number,

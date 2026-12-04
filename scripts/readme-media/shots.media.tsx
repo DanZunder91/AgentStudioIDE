@@ -418,11 +418,8 @@ it("exited agent — Resume and a copyable tab", async () => {
   await shot("08-agent-exited");
 });
 
-/*
- * Agents drive Agent Studio: a Claude Code session uses the API-client tools through the
- * `agent-studio` command, and the app shows it. Imports are dynamic so these blocks stay
- * self-contained at the end of the file.
- */
+/* Agents drive Agent Studio: a Claude Code session uses the API-client tools through `agent-studio`,
+ * and the app shows it. Dynamic imports keep these blocks self-contained at the end of the file. */
 
 it("agent api tools — Claude Code runs agent-studio api/http, the app shows the results", async () => {
   const F = await import("./agentApiFixtures");
@@ -509,18 +506,9 @@ it("settings — Claude Code has Agent Studio's tools", async () => {
   frame.remove();
 });
 
-/**
- * "Agents drive Agent Studio": a Claude Code agent used the `agent-studio db …` tools from its
- * terminal (left), and the app shows what it did — the DB panel's notice naming the agent, and
- * the connection's console tab with the query and what it returned (right).
- *
- * The DB side goes through the app's own path: each command's `agent-ctl://event` payload (as
- * Rust emits it) is handed to the real dispatcher (`src/features/agentctl/dispatch.ts`). Imports
- * are local so this block stays self-contained at the end of the file.
- *
- * Rendered in Docker (the Playwright image): there, Liberation Mono is hidden from fontconfig and
- * DejaVu Sans Mono installed, so the mono font is close to the SF Mono of the macOS-made shots.
- */
+/** An agent's `agent-studio db …` work (left) and the app's DB notice + console tab (right); each
+ * `agent-ctl://event` payload goes through the real dispatcher. In Docker, Liberation Mono is hidden
+ * and DejaVu Sans Mono installed, so the mono font is close to the macOS shots' SF Mono. */
 it("agent db tools — an agent's database work, shown in the app", async () => {
   const { dispatchAgentCtl } = await import("../../src/features/agentctl/dispatch");
   const A = await import("./agentToolsFixtures");
