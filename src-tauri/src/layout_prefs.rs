@@ -180,6 +180,10 @@ pub struct LayoutPrefs {
     /// restores the first one.
     #[serde(default)]
     pub active_view_id: Option<String>,
+    /// Preferred agent runtime id for new spawns (e.g. `"claude-code"` or `"agy"`).
+    /// `None` lets the frontend fall back to its built-in default.
+    #[serde(default, deserialize_with = "lenient")]
+    pub default_agent_runtime: Option<String>,
 }
 
 /// Load prefs from `path`. **Any** failure — missing file, unreadable, corrupt
@@ -335,6 +339,7 @@ mod tests {
             collapsed_api_folders: vec!["f-1".into(), "f-2".into()],
             views: views(),
             active_view_id: Some("v-2".into()),
+            default_agent_runtime: Some("agy".into()),
         }
     }
 
@@ -533,6 +538,56 @@ mod tests {
             text.contains("\"customTitle\":null"),
             "an absent rename is an explicit null: {text}"
         );
+    }
+
+    #[test]
+    fn default_agent_runtime_round_trips_and_serializes_camel_case() {
+        let f = Fixture::new("default-runtime");
+        save(&f.store, &sample()).unwrap();
+        assert_eq!(
+            load(&f.store).default_agent_runtime.as_deref(),
+            Some("agy"),
+            "defaultAgentRuntime survives a round-trip"
+        );
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            json.contains("\"defaultAgentRuntime\":\"agy\""),
+            "expected camelCase defaultAgentRuntime in: {json}"
+        );
+        assert!(
+            !json.contains("default_agent_runtime"),
+            "must not leak snake_case: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_default_agent_runtime_loads_as_none() {
+        let f = Fixture::new("pre-default-runtime");
+        std::fs::write(&f.store, r#"{ "folderOrder": ["/a"] }"#).unwrap();
+        let prefs = load(&f.store);
+        assert_eq!(prefs.folder_order, vec!["/a".to_string()]);
+        assert_eq!(prefs.default_agent_runtime, None);
+    }
+
+    #[test]
+    fn a_malformed_default_agent_runtime_degrades_to_none_without_wiping_folder_order() {
+        let f = Fixture::new("bad-default-runtime");
+        for junk in ["42", "true", "[]", r#"{"id":"agy"}"#] {
+            let blob =
+                format!(r#"{{ "folderOrder": ["/a", "/b"], "defaultAgentRuntime": {junk} }}"#);
+            std::fs::write(&f.store, &blob).unwrap();
+            let prefs = load(&f.store);
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "bad defaultAgentRuntime must not wipe folderOrder: {junk}"
+            );
+            assert_eq!(
+                prefs.default_agent_runtime, None,
+                "bad defaultAgentRuntime must degrade to None: {junk}"
+            );
+        }
     }
 
     #[test]

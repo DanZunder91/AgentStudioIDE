@@ -23,6 +23,7 @@ import { moveTabToMainWindow, moveTabToNewWindow } from "../app/tearoff/handoff"
 import { currentWindowLabel, isMainWindow } from "../app/tearoff/windowRole";
 import { asTabId, type PaneId, type Tab, type TabId } from "../app/types";
 import { restoredMarkerCopy } from "../features/fleet/restoredMarker";
+import { RuntimeIcon } from "../features/fleet/RuntimeIcon";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import {
   ChartIcon, CloseIcon, DatabaseIcon, FileIcon, LogStreamIcon, NetworkIcon, PlusIcon, TerminalIcon, VillageIcon } from "./icons";
@@ -182,7 +183,8 @@ function DiffIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-function TabKindIcon({ kind }: { kind: Tab["kind"] }) {
+function TabKindIcon({ kind, agentRuntime }: { kind: Tab["kind"]; agentRuntime?: string }) {
+  if (kind === "agent-terminal" && agentRuntime) return <RuntimeIcon runtime={agentRuntime} size={13} />;
   if (kind === "editor") return <FileIcon />;
   if (kind === "api-request") return <GlobeIcon />;
   // Its own glyph, not the terminal fallback: a sequence tab is titled by its
@@ -243,6 +245,7 @@ function TabItem({
   // (`restoredMarkerCopy`). Only ever set on a root, so an activity tab never shows it.
   const restored = useAppStore((s) => (agentId ? (s.agents[agentId]?.restored ?? null) : null));
   const agentError = useAppStore((s) => (agentId ? s.agents[agentId]?.error : undefined));
+  const agentRuntime = useAppStore((s) => (agentId ? s.agents[agentId]?.runtime : undefined));
   const [dragging, setDragging] = useState(false);
   const [editing, setEditing] = useState(false);
   /** Where the right-click menu is open (viewport coords), or null. */
@@ -330,7 +333,7 @@ function TabItem({
         }}
       >
         <span className="pane-tab__icon">
-          {tab.icon ?? <TabKindIcon kind={tab.kind} />}
+          {tab.icon ?? <TabKindIcon kind={tab.kind} agentRuntime={agentRuntime} />}
         </span>
         {restoredCopy && (
           <span

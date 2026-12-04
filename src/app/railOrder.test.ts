@@ -278,4 +278,60 @@ describe("applyLayoutPrefs (boot seed)", () => {
     ws().moveFolder("/w/b", null); // grows folderOrder
     expect(prefs.folderOrder).toEqual(["/w/a"]); // the source blob is untouched
   });
+
+  it("seeds defaultAgentRuntime and normalizes missing/unknown values to claude-code", () => {
+    ws().applyLayoutPrefs({
+      folderOrder: [],
+      collapsedFolders: [],
+      collapsedRoots: [],
+      defaultAgentRuntime: "agy",
+    });
+    expect(state().defaultAgentRuntime).toBe("agy");
+
+    ws().applyLayoutPrefs({
+      folderOrder: [],
+      collapsedFolders: [],
+      collapsedRoots: [],
+      defaultAgentRuntime: "unknown-runtime",
+    });
+    expect(state().defaultAgentRuntime).toBe("claude-code");
+
+    ws().applyLayoutPrefs({
+      folderOrder: [],
+      collapsedFolders: [],
+      collapsedRoots: [],
+      defaultAgentRuntime: null,
+    });
+    expect(state().defaultAgentRuntime).toBe("claude-code");
+  });
+});
+
+describe("defaultAgentRuntime (persisted preference & createAgent default)", () => {
+  it("setDefaultAgentRuntime updates state and persists in layout-prefs", () => {
+    ws().setDefaultAgentRuntime("agy");
+    expect(state().defaultAgentRuntime).toBe("agy");
+    expect(lastSaved()).toMatchObject({ defaultAgentRuntime: "agy" });
+
+    ws().setDefaultAgentRuntime("claude-code");
+    expect(state().defaultAgentRuntime).toBe("claude-code");
+    expect(lastSaved()).toMatchObject({ defaultAgentRuntime: "claude-code" });
+  });
+
+  it("createAgent uses defaultAgentRuntime when runtime is omitted, and respects an explicit runtime", () => {
+    ws().setDefaultAgentRuntime("agy");
+
+    const agyId = ag().createAgent({ cwd: "/w/proj" });
+    expect(state().agents[agyId].runtime).toBe("agy");
+    expect(terminal.configureTerminal).toHaveBeenLastCalledWith(
+      agyId,
+      expect.objectContaining({ runtime: "agy" }),
+    );
+
+    const claudeId = ag().createAgent({ cwd: "/w/proj", runtime: "claude-code" });
+    expect(state().agents[claudeId].runtime).toBe("claude-code");
+    expect(terminal.configureTerminal).toHaveBeenLastCalledWith(
+      claudeId,
+      expect.objectContaining({ runtime: "claude-code" }),
+    );
+  });
 });

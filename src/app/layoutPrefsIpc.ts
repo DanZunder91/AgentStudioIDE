@@ -91,6 +91,7 @@ export interface LayoutPrefs {
   collapsedFolders: string[];
   collapsedRoots: string[];
   focusFollowsAgent?: boolean;
+  defaultAgentRuntime?: string | null;
   collapsedApiFolders?: string[];
   /**
    * The **center layout**: every view in bar order, with its name and its pane
@@ -113,6 +114,7 @@ export const EMPTY_LAYOUT_PREFS: LayoutPrefs = {
   collapsedFolders: [],
   collapsedRoots: [],
   focusFollowsAgent: false,
+  defaultAgentRuntime: null,
   collapsedApiFolders: [],
   views: [],
   activeViewId: null,
@@ -132,6 +134,7 @@ export async function loadLayoutPrefs(): Promise<LayoutPrefs> {
       collapsedFolders: prefs.collapsedFolders ?? [],
       collapsedRoots: prefs.collapsedRoots ?? [],
       focusFollowsAgent: prefs.focusFollowsAgent ?? false,
+      defaultAgentRuntime: prefs.defaultAgentRuntime ?? null,
       collapsedApiFolders: prefs.collapsedApiFolders ?? [],
       views: prefs.views ?? [],
       activeViewId: prefs.activeViewId ?? null,

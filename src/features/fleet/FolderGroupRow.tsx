@@ -10,10 +10,11 @@
  * budget the fan-out tree holds.
  */
 
-import { memo, useState, type DragEvent } from "react";
+import { memo, useCallback, useRef, useState, type DragEvent } from "react";
 
 import { useAppStore } from "../../app/store";
 import { PlusIcon } from "../../components/icons";
+import { RuntimePickerMenu } from "./RuntimePickerMenu";
 import { useLaunchAgent } from "./useLaunchAgent";
 import "./fleet.css";
 
@@ -72,11 +73,14 @@ function FolderGroupRowImpl({
   const moveFolder = useAppStore((s) => s.workspaceActions.moveFolder);
   const launchAgent = useLaunchAgent();
 
-  // Local drag chrome only — set in event handlers, never during render, so the
-  // rail's re-render budget (memoized rows) is untouched by folders that are not
-  // being dragged over.
+  // Local drag chrome & picker state only — set in event handlers, never during
+  // render, so the rail's re-render budget (memoized rows) is untouched by
+  // folders that are not being interacted with.
   const [dragging, setDragging] = useState(false);
   const [dropTarget, setDropTarget] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const closePicker = useCallback(() => setPickerOpen(false), []);
 
   const summary = rollupSummary(rollupRunning, rollupDone, rollupError);
   const attention = rollupError > 0;
@@ -155,15 +159,26 @@ function FolderGroupRowImpl({
         </span>
         {summary && <span className="folder-group__rollup">{summary}</span>}
       </button>
-      <button
-        type="button"
-        className="folder-group__add"
-        aria-label={`New agent in ${name}`}
-        title="New agent in this folder"
-        onClick={() => launchAgent(path)}
-      >
-        <PlusIcon size={12} />
-      </button>
+      <div className="runtime-picker-anchor" ref={pickerAnchorRef}>
+        <button
+          type="button"
+          className="folder-group__add"
+          aria-label={`New agent in ${name}`}
+          title="New agent in this folder"
+          aria-haspopup="menu"
+          aria-expanded={pickerOpen}
+          onClick={() => setPickerOpen((v) => !v)}
+        >
+          <PlusIcon size={12} />
+        </button>
+        <RuntimePickerMenu
+          open={pickerOpen}
+          anchorRef={pickerAnchorRef}
+          ariaLabel={`Choose agent runtime in ${name}`}
+          onSelect={(runtime) => launchAgent(path, { runtime })}
+          onClose={closePicker}
+        />
+      </div>
     </li>
   );
 }

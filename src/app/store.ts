@@ -132,6 +132,11 @@ export type { HistoryEntry, HistoryStore } from "../features/api/historyIpc";
 // are the recent projects ∪ the workspace root, so a browse root must be recorded
 // there or its listing rejects. Best-effort; never blocks opening the folder.
 import { ensureAgentHooks, pushRecentProject } from "../features/fleet/fleetIpc";
+import {
+  DEFAULT_AGENT_RUNTIME,
+  normalizeAgentRuntime,
+  type AgentRuntimeId,
+} from "../features/fleet/runtimes";
 // The pin registry effects. Aliased so they do not collide with the
 // `pinAgent`/`unpinAgent` ACTION names below: these are the persistence EFFECTS
 // the action wrappers run (never inside a `set` producer), the same shape as
@@ -311,13 +316,6 @@ export type {
 } from "../features/portability/types";
 
 /**
- * The AgentAdapter id we ask Rust to spawn. Named here rather than
- * inlined because the frontend must NOT know how to launch a runtime — only
- * which one it wants; `agent/claude.rs` owns the actual spawn spec.
- */
-const DEFAULT_RUNTIME = "claude-code";
-
-/**
  * PURE: everything `layout-prefs.json` holds, read off the store — the rail prefs
  * (folder order, both collapse sets) AND the center layout (views, their names,
  * their pane arrangement). Exported so a test can assert the blob without going
@@ -332,6 +330,7 @@ export function layoutPrefsBlob(s: AppStore): LayoutPrefs {
     collapsedFolders: [...s.collapsedFolders],
     collapsedRoots: [...s.collapsedRoots],
     focusFollowsAgent: s.focusFollowsAgent,
+    defaultAgentRuntime: s.defaultAgentRuntime,
     collapsedApiFolders: [...s.collapsedApiFolders],
     views: center.views,
     activeViewId: center.activeViewId,
@@ -1210,6 +1209,11 @@ export interface WorkspaceState {
    * `setFocusFollowsAgent`, which persists it via the same wholesale save.
    */
   focusFollowsAgent: boolean;
+  /**
+   * Default agent runtime used by quick-launch (⚡) and any `createAgent` call
+   * that does not specify an explicit `runtime`. Persisted in `layout-prefs.json`.
+   */
+  defaultAgentRuntime: AgentRuntimeId;
 }
 
 export interface WorkspaceActions {
@@ -1267,6 +1271,10 @@ export interface WorkspaceActions {
    * existing collapse state is left as the user last had it).
    */
   setFocusFollowsAgent(on: boolean): void;
+  /**
+   * Set the default agent runtime used by quick-launch (⚡) and persist it.
+   */
+  setDefaultAgentRuntime(runtime: AgentRuntimeId): void;
   /**
    * Boot only (`bridge.ts`): seed `folderOrder` + both collapse sets + the
    * `focusFollowsAgent` setting from the persisted store. Pure reconcile — NO persist
@@ -3268,6 +3276,32 @@ function folderName(cwd?: string): string | null {
   return base && base.length > 0 ? base : null;
 }
 
+/**
+ * Next available sequential title for a new root agent in `cwd`:
+ * `"~/projects/gazelle"` → `"gazelle-agent-001"`, `"gazelle-agent-002"`, ...;
+ * empty or separator-only `cwd` → `"agent-001"`, `"agent-002"`, ...
+ *
+ * Scans root agents (`parentId === null`) for taken titles and picks the lowest
+ * unused 1-based slot (zero-padded to 3 digits), matching the Rust supervisor's
+ * sequential naming.
+ */
+export function nextAgentTitle(
+  agents: Record<AgentId, AgentNode>,
+  cwd?: string,
+): string {
+  const name = folderName(cwd);
+  const prefix = name ? `${name}-agent-` : "agent-";
+  const taken = new Set<string>();
+  for (const agent of Object.values(agents)) {
+    if (agent.parentId === null) taken.add(agent.title);
+  }
+  let n = 1;
+  while (taken.has(`${prefix}${String(n).padStart(3, "0")}`)) {
+    n += 1;
+  }
+  return `${prefix}${String(n).padStart(3, "0")}`;
+}
+
 /** "~/projects/gazelle" → "gazelle"; no cwd → "Terminal 3". */
 function terminalTitle(cwd?: string): string {
   return folderName(cwd) ?? `Terminal ${++terminalSeq}`;
@@ -3276,21 +3310,14 @@ function terminalTitle(cwd?: string): string {
 /**
  * The name a REBUILT terminal's tab wears until the user renames it.
  *
- * An agent's tab wears its FOLDER's name — exactly what it wore when it was spawned
- * (`createAgent` → `openTerminalTab` → `terminalTitle(cwd)`). Rust's `meta.title` is the
- * adapter's display name ("claude"), which is what the rail ROW shows; handing it to the tab
- * renamed every agent's tab across a restart and a webview reload — the restart E2E
- * read "workspace" before and "claude" after, for the same agent, while its row
- * said "claude" throughout. A restored agent must look exactly as it did.
- *
- * `meta.cwd` is the cwd the agent was spawned in (the supervisor's cwd poller never rewrites
- * it), so it yields the same folder. When it is empty — a tab arriving from another window
- * (tab tear-off), which carries the title it wore over there as `meta.title` — that title
- * wins. A plain shell keeps `meta.title` as it always has: its "Terminal 3" lived only in the
- * JS heap and cannot be re-derived.
+ * Rust sends the canonical title in `meta.title` — `<folder>-agent-001` for
+ * agents (matching `createAgent` → `nextAgentTitle`), the carried title for
+ * tabs torn off from another window, and the shell title for plain shells — so
+ * spawned, restored, dormant-ended, torn-off, and plain-shell tab titles stay
+ * 100% consistent.
  */
 function rebuiltTabTitle(meta: TerminalMeta): string {
-  return (meta.agentId ? folderName(meta.cwd) : null) ?? meta.title;
+  return meta.title;
 }
 
 /* ───────────────────────── fleet reducers ─────────────────────────
@@ -4310,6 +4337,7 @@ function initialWorkspaceState(): WorkspaceState {
     collapsedRoots: new Set<string>(),
     // Off by default (today's behaviour); seeded from the persisted store on boot.
     focusFollowsAgent: false,
+    defaultAgentRuntime: DEFAULT_AGENT_RUNTIME,
   };
 }
 
@@ -6545,6 +6573,13 @@ export const useAppStore = create<AppStore>()(
           if (on) applyFocusFollow();
         },
 
+        setDefaultAgentRuntime: (runtime) => {
+          set((s) => {
+            s.defaultAgentRuntime = runtime;
+          });
+          persistLayoutPrefs(get);
+        },
+
         applyLayoutPrefs: (prefs) =>
           set((s) => {
             // Pure reconcile — seed from the persisted store, no persist (this IS
@@ -6554,6 +6589,7 @@ export const useAppStore = create<AppStore>()(
             s.collapsedFolders = new Set(prefs.collapsedFolders);
             s.collapsedRoots = new Set(prefs.collapsedRoots);
             s.focusFollowsAgent = prefs.focusFollowsAgent ?? false;
+            s.defaultAgentRuntime = normalizeAgentRuntime(prefs.defaultAgentRuntime);
             // `?? []` for the same reason `focusFollowsAgent` has `?? false`: a prefs
             // file written by a build before this field existed simply omits it.
             s.collapsedApiFolders = new Set(prefs.collapsedApiFolders ?? []);
@@ -6718,18 +6754,19 @@ export const useAppStore = create<AppStore>()(
         createAgent: ({ cwd, title, runtime }) => {
           const agentId = asAgentId(newId());
           const now = Date.now();
+          const resolvedRuntime = runtime ?? get().defaultAgentRuntime;
+          const derivedTitle = title ?? nextAgentTitle(get().agents, cwd);
 
           set((s) => {
             upsertAgent(s, {
               id: agentId,
               parentId: null,
               kind: "orchestrator",
-              title:
-                title ?? cwd.split(/[/\\]/).filter(Boolean).pop() ?? "agent",
+              title: derivedTitle,
               status: "idle",
               branch: "",
               cwd,
-              runtime: runtime ?? DEFAULT_RUNTIME,
+              runtime: resolvedRuntime,
               startedAt: now,
               finishedAt: null,
               lastActivityAt: now,
@@ -6747,8 +6784,8 @@ export const useAppStore = create<AppStore>()(
           get().layoutActions.openTerminalTab({
             cwd,
             agentId,
-            title,
-            runtime: runtime ?? DEFAULT_RUNTIME,
+            title: derivedTitle,
+            runtime: resolvedRuntime,
           });
           get().agentActions.selectAgent(agentId);
           return agentId;

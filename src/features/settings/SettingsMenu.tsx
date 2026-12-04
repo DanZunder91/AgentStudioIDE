@@ -15,6 +15,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useAppStore } from "../../app/store";
+import { RuntimeIcon } from "../fleet/RuntimeIcon";
+import { AGENT_RUNTIMES } from "../fleet/runtimes";
 import { ClaudeMcpItem } from "./ClaudeMcpItem";
 import "./settings.css";
 
@@ -38,11 +40,15 @@ export function SettingsMenu(): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const focusFollowsAgent = useAppStore((s) => s.focusFollowsAgent);
+  const defaultAgentRuntime = useAppStore((s) => s.defaultAgentRuntime);
   // Config bundles: the two store actions in this menu. Selected narrowly (not the whole actions object)
   // so a change elsewhere in the portability slice cannot re-render the titlebar.
   const openPortabilityDialog = useAppStore((s) => s.portabilityActions.openPortabilityDialog);
   const setFocusFollowsAgent = useAppStore(
     (s) => s.workspaceActions.setFocusFollowsAgent,
+  );
+  const setDefaultAgentRuntime = useAppStore(
+    (s) => s.workspaceActions.setDefaultAgentRuntime,
   );
 
   // Close on Esc or a click outside the menu. Installed only while open, so a
@@ -103,6 +109,33 @@ export function SettingsMenu(): React.JSX.Element {
             >
               <span className="settings-menu__switch-knob" aria-hidden="true" />
             </button>
+          </div>
+
+          <div className="settings-menu__separator" role="separator" />
+          <div className="settings-menu__group">
+            <span className="settings-menu__label-text">Default agent</span>
+            <span className="settings-menu__hint">Used by quick-launch (⚡).</span>
+            <div
+              className="settings-menu__segmented"
+              role="radiogroup"
+              aria-label="Default agent"
+              data-testid="settings-default-runtime"
+            >
+              {AGENT_RUNTIMES.map((rt) => (
+                <button
+                  key={rt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={defaultAgentRuntime === rt.id}
+                  className="settings-menu__segment"
+                  data-runtime={rt.id}
+                  onClick={() => setDefaultAgentRuntime(rt.id)}
+                >
+                  <RuntimeIcon runtime={rt.id} size={13} />
+                  <span>{rt.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* ── share-a-config ─────────────────────────────────────────────────

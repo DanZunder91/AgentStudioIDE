@@ -5,6 +5,7 @@
 //! transcript tailer plugs into the same trait.
 
 pub mod adapter;
+pub mod agy;
 pub mod claude;
 pub mod fanout;
 pub mod hook;

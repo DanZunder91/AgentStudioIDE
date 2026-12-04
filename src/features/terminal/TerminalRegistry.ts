@@ -36,6 +36,7 @@ import type { AgentId, TerminalId, TerminalMeta } from "../../app/types";
 // rather than `../fleet` so this stays a plain non-React module — the barrel
 // pulls in the rail's components.
 import { spawnAgent } from "../fleet/fleetIpc";
+import { runtimeMeta } from "../fleet/runtimes";
 import { urlOpen } from "../git/gitIpc";
 import type { SearchUiOptions } from "./find/searchModel";
 import { mountRenderer } from "./renderer";
@@ -156,6 +157,8 @@ interface Entry {
   exited: boolean;
   /** The PTY's child IS the agent (`agent_spawn`), not a shell hosting one. */
   agentPty: boolean;
+  /** Spawn options passed when creating this entry (used on exit to identify runtime). */
+  spawn?: TerminalSpawnOptions;
   /**
    * `applyFit` has measured a real host at least once. Until then `term.rows/cols` are
    * xterm's 24x80 default — a guess, not a measurement — and `pushSize` sends nothing.
@@ -390,8 +393,8 @@ export const TERMINAL_MODE_RESET =
   "\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h\x1b[0m";
 
 /** "claude exited with code 137 (killed — SIGKILL)" — what the dead tab says. */
-export function describeAgentExit(code: number): string {
-  if (code === 0) return "claude exited";
+export function describeAgentExit(code: number, runtimeName = "claude"): string {
+  if (code === 0) return `${runtimeName} exited`;
   const signals: Record<number, string> = {
     1: "SIGHUP",
     2: "SIGINT",
@@ -402,8 +405,8 @@ export function describeAgentExit(code: number): string {
   };
   const sig = code > 128 ? signals[code - 128] : undefined;
   return sig
-    ? `claude exited with code ${code} (killed — ${sig})`
-    : `claude exited with code ${code}`;
+    ? `${runtimeName} exited with code ${code} (killed — ${sig})`
+    : `${runtimeName} exited with code ${code}`;
 }
 
 /**
@@ -425,9 +428,15 @@ export function noteAgentExited(terminalId: TerminalId, code: number): void {
   entry.exited = true;
   entry.ptyReady = false;
   entry.pendingInput.length = 0;
+  const meta = entry.spawn?.runtime ? runtimeMeta(entry.spawn.runtime) : undefined;
+  const runtimeName = meta?.defaultTitle ?? "claude";
+  const supportsResume = meta?.supportsResume ?? true;
+  const resumeHint = supportsResume
+    ? "\r\n\x1b[2mThe conversation is saved — use ↻ Resume on the agent in the Agents rail to continue it.\x1b[0m"
+    : "";
   entry.term.write(
-    `\r\n\x1b[${code === 0 ? "2" : "31"}m[${describeAgentExit(code)}]\x1b[0m` +
-      "\r\n\x1b[2mThe conversation is saved — use ↻ Resume on the agent in the Agents rail to continue it.\x1b[0m\r\n",
+    `\r\n\x1b[${code === 0 ? "2" : "31"}m[${describeAgentExit(code, runtimeName)}]\x1b[0m` +
+      `${resumeHint}\r\n`,
   );
 }
 
@@ -501,6 +510,7 @@ function createEntry(terminalId: TerminalId, spawn: TerminalSpawnOptions): Entry
     ptyReady: false,
     exited: false,
     agentPty: Boolean(spawn.agentId),
+    spawn,
     fitted: false,
     sentSize: null,
     pendingInput: [],

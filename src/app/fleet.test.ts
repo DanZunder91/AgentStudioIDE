@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const terminal = vi.hoisted(() => ({ configureTerminal: vi.fn(), dispose: vi.fn() }));
 vi.mock("../features/terminal", () => terminal);
 
-import { rootOf, useAppStore } from "./store";
+import { nextAgentTitle, rootOf, useAppStore } from "./store";
 import type { AgentEvent, AgentId, AgentNode, AgentStatus, TabId } from "./types";
 import {
   flattenFleet,
@@ -197,19 +197,63 @@ describe("createAgent", () => {
     expect(state().selection.selectedAgentId).toBe(agentId);
   });
 
-  it("titles from the cwd basename unless told otherwise", () => {
-    const a = act().createAgent({ cwd: "/w/gazelle" });
-    expect(state().agents[a].title).toBe("gazelle");
+  it("titles sequentially from the cwd basename unless told otherwise", () => {
+    const tabTitle = (agentId: AgentId) =>
+      Object.values(state().tabs).find(
+        (t) => t.ref.kind === "agent-terminal" && t.ref.agentId === agentId,
+      )?.title;
+
+    const a1 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a1].title).toBe("gazelle-agent-001");
+    expect(tabTitle(a1)).toBe("gazelle-agent-001");
+
+    const a2 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a2].title).toBe("gazelle-agent-002");
+    expect(tabTitle(a2)).toBe("gazelle-agent-002");
+
     const b = act().createAgent({ cwd: "/w/api", title: "Pull latest changes" });
     expect(state().agents[b].title).toBe("Pull latest changes");
+    expect(tabTitle(b)).toBe("Pull latest changes");
   });
 
-  it("falls back to a generic title when the cwd has no basename", () => {
+  it("reuses the lowest freed sequential slot after dismissing an agent", () => {
+    const a1 = act().createAgent({ cwd: "/w/gazelle" });
+    const a2 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a1].title).toBe("gazelle-agent-001");
+    expect(state().agents[a2].title).toBe("gazelle-agent-002");
+
+    act().dismissAgent(a1);
+
+    const a3 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a3].title).toBe("gazelle-agent-001");
+    const a4 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a4].title).toBe("gazelle-agent-003");
+  });
+
+  it("ignores sub-agent titles when picking the next root agent slot", () => {
+    const a1 = act().createAgent({ cwd: "/w/gazelle" });
+    act().applyAgentEvent({
+      t: "subagent_spawned",
+      parentId: a1,
+      childAgentId: id("kid"),
+      title: "gazelle-agent-002",
+      cwd: "/w/gazelle",
+      branch: "trunk",
+      runtime: "claude-code",
+    });
+
+    expect(nextAgentTitle(state().agents, "/w/gazelle")).toBe("gazelle-agent-002");
+    const a2 = act().createAgent({ cwd: "/w/gazelle" });
+    expect(state().agents[a2].title).toBe("gazelle-agent-002");
+  });
+
+  it("falls back to a generic sequential title when the cwd has no basename", () => {
     // "/" and "" both leave nothing to name the agent after.
     const root = act().createAgent({ cwd: "/" });
-    expect(state().agents[root].title).toBe("agent");
+    expect(state().agents[root].title).toBe("agent-001");
     const empty = act().createAgent({ cwd: "" });
-    expect(state().agents[empty].title).toBe("agent");
+    expect(state().agents[empty].title).toBe("agent-002");
+    expect(nextAgentTitle(state().agents)).toBe("agent-003");
   });
 
   it("mints a distinct agent + tab each time", () => {

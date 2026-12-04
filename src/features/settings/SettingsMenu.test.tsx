@@ -206,4 +206,35 @@ describe("SettingsMenu", () => {
     expect(claudeMcpIpc.claudeMcpInstall).not.toHaveBeenCalled();
     expect(claudeMcpIpc.claudeMcpUninstall).not.toHaveBeenCalled();
   });
+
+  /* ── Default agent runtime selector ───────────────────────────────────────── */
+
+  it("renders the 'Default agent' radio group with Claude checked by default and switches to AGY on click", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    const group = screen.getByTestId("settings-default-runtime");
+    expect(group).toHaveAttribute("role", "radiogroup");
+    expect(group).toHaveAttribute("aria-label", "Default agent");
+    expect(screen.getByText("Used by quick-launch (⚡).")).toBeInTheDocument();
+
+    const claudeRadio = screen.getByRole("radio", { name: "Claude" });
+    const agyRadio = screen.getByRole("radio", { name: "AGY" });
+    expect(claudeRadio).toHaveAttribute("aria-checked", "true");
+    expect(agyRadio).toHaveAttribute("aria-checked", "false");
+    expect(claudeRadio.querySelector('[data-icon="runtime-claude"]')).toBeInTheDocument();
+    expect(agyRadio.querySelector('[data-icon="runtime-agy"]')).toBeInTheDocument();
+
+    fireEvent.click(agyRadio);
+    expect(useAppStore.getState().defaultAgentRuntime).toBe("agy");
+    expect(agyRadio).toHaveAttribute("aria-checked", "true");
+    expect(claudeRadio).toHaveAttribute("aria-checked", "false");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultAgentRuntime: "agy" }),
+    );
+
+    fireEvent.click(claudeRadio);
+    expect(useAppStore.getState().defaultAgentRuntime).toBe("claude-code");
+    expect(claudeRadio).toHaveAttribute("aria-checked", "true");
+  });
 });

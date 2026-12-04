@@ -89,14 +89,15 @@ async fn a_spawned_delta_creates_a_subagent_node_and_emits_the_event() {
     );
     assert_eq!(n.kind, AgentKind::Subagent);
     assert_eq!(n.status, AgentStatus::Running);
-    assert_eq!(n.runtime, "claude-code");
+    // Sub-agents inherit their parent's runtime (the stub here; "claude-code" in production).
+    assert_eq!(n.runtime, "stub-runtime");
     assert_eq!(n.title, "Explore the code");
 
     assert!(
         sink.events().iter().any(|e| matches!(
             e,
-            AgentEvent::SubagentSpawned { parent_id, child_agent_id, .. }
-                if parent_id == &root && child_agent_id == "kid1"
+            AgentEvent::SubagentSpawned { parent_id, child_agent_id, runtime, .. }
+                if parent_id == &root && child_agent_id == "kid1" && runtime == "stub-runtime"
         )),
         "no subagent_spawned event; got {:?}",
         sink.tags()

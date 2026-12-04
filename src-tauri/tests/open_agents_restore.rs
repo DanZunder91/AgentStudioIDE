@@ -48,13 +48,18 @@ const RUNTIME: &str = "restore-stub";
 /// driven without touching `~/.claude`. It also parses the turn hooks, so a test can
 /// put an agent mid-turn exactly as `UserPromptSubmit` does.
 struct RestoreAdapter {
+    runtime: &'static str,
     seen: Mutex<Vec<Option<String>>>,
     transcripts: Mutex<HashSet<String>>,
 }
 
 impl RestoreAdapter {
     fn new() -> Arc<Self> {
+        Self::for_runtime(RUNTIME)
+    }
+    fn for_runtime(runtime: &'static str) -> Arc<Self> {
         Arc::new(Self {
+            runtime,
             seen: Mutex::new(Vec::new()),
             transcripts: Mutex::new(HashSet::new()),
         })
@@ -69,7 +74,7 @@ impl RestoreAdapter {
 
 impl AgentAdapter for RestoreAdapter {
     fn id(&self) -> &'static str {
-        RUNTIME
+        self.runtime
     }
     fn default_title(&self) -> &'static str {
         "Restore stub"
@@ -168,11 +173,15 @@ fn new_id(label: &str) -> String {
 }
 
 async fn spawn(sup: &SupervisorHandle, id: &str) {
+    spawn_with_runtime(sup, id, RUNTIME).await;
+}
+
+async fn spawn_with_runtime(sup: &SupervisorHandle, id: &str, runtime: &str) {
     let (_out, channel) = ChannelSink::new();
     sup.spawn_agent(
         AgentSpawnSpec {
             agent_id: id.to_string(),
-            runtime: RUNTIME.into(),
+            runtime: runtime.into(),
             cwd: temp_cwd(),
             rows: 24,
             cols: 80,
@@ -750,4 +759,91 @@ async fn a_sub_agent_first_seen_ended_is_followed_by_its_status() {
     assert_eq!(about("old-done"), vec!["spawned", "status:Done"]);
     assert_eq!(about("old-failed"), vec!["spawned", "status:Error"]);
     assert_eq!(about("live"), vec!["spawned"]);
+}
+
+// ── 6. multi-runtime persistence and restore ──────────────────────────────────
+
+/// Running `claude-code` and `agy` side by side: both record their own `runtime` in
+/// `open-agents.json`, survive a shutdown, and come back under their original runtime.
+#[tokio::test]
+async fn multiple_runtimes_persist_and_restore_with_their_original_runtime() {
+    use agent_studio_scaffold_lib::agent::{agy, claude};
+
+    let store = Store::new("multi-runtime");
+    let claude_first = RestoreAdapter::for_runtime(claude::RUNTIME_ID);
+    let agy_first = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    let sup_first = spawn_supervisor_with_store(
+        Arc::new(RecordingSink::new()),
+        vec![
+            claude_first.clone() as Arc<dyn AgentAdapter>,
+            agy_first.clone() as Arc<dyn AgentAdapter>,
+        ],
+        None,
+        None,
+        Some(store.path.clone()),
+    );
+
+    let claude_id = new_id("claude");
+    let agy_id = new_id("agy");
+    spawn_with_runtime(&sup_first, &claude_id, claude::RUNTIME_ID).await;
+    spawn_with_runtime(&sup_first, &agy_id, agy::RUNTIME_ID).await;
+
+    let claude_session = session_of(&sup_first, &claude_id).await;
+
+    assert_eq!(
+        store.get(&claude_id).unwrap().runtime,
+        claude::RUNTIME_ID,
+        "claude-code entry must persist its runtime"
+    );
+    assert_eq!(
+        store.get(&agy_id).unwrap().runtime,
+        agy::RUNTIME_ID,
+        "agy entry must persist its runtime"
+    );
+
+    assert!(shut_down(&sup_first).await, "shutdown write confirmed");
+    drop(sup_first);
+
+    // Boot a fresh supervisor with both adapters and restore from `open-agents.json`.
+    let claude_boot = RestoreAdapter::for_runtime(claude::RUNTIME_ID);
+    claude_boot.has_transcript(&claude_session);
+    let agy_boot = RestoreAdapter::for_runtime(agy::RUNTIME_ID);
+    let sup_boot = spawn_supervisor_with_store(
+        Arc::new(RecordingSink::new()),
+        vec![
+            claude_boot.clone() as Arc<dyn AgentAdapter>,
+            agy_boot.clone() as Arc<dyn AgentAdapter>,
+        ],
+        None,
+        None,
+        Some(store.path.clone()),
+    );
+    restore_from(&sup_boot, &store);
+
+    let snap = sup_boot.snapshot().await.unwrap();
+    let claude_node = snap
+        .agents
+        .iter()
+        .find(|a| a.id == claude_id)
+        .expect("claude agent restored");
+    let agy_node = snap
+        .agents
+        .iter()
+        .find(|a| a.id == agy_id)
+        .expect("agy agent restored");
+
+    assert_eq!(claude_node.runtime, claude::RUNTIME_ID);
+    assert_eq!(agy_node.runtime, agy::RUNTIME_ID);
+    assert_eq!(
+        terminal_status(&sup_boot, &claude_id).await,
+        Some(TerminalStatus::Live)
+    );
+    assert_eq!(
+        terminal_status(&sup_boot, &agy_id).await,
+        Some(TerminalStatus::Live)
+    );
+    assert_eq!(claude_boot.seen(), vec![Some(claude_session)]);
+    assert_eq!(agy_boot.seen(), vec![None]);
+    assert_eq!(store.get(&claude_id).unwrap().runtime, claude::RUNTIME_ID);
+    assert_eq!(store.get(&agy_id).unwrap().runtime, agy::RUNTIME_ID);
 }

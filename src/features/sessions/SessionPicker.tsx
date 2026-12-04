@@ -92,7 +92,7 @@ export function SessionPicker({ cwd }: { cwd: string }): React.JSX.Element {
     // while the debounce shows must not spawn a second agent.
     if (!session.resumable || recoveringId !== null) return;
     setRecoveringId(session.sessionId);
-    launch(cwd, { resumeSessionId: session.sessionId });
+    launch(cwd, { resumeSessionId: session.sessionId, runtime: "claude-code" });
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       setRecoveringId(null);

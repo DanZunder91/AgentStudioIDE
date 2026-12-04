@@ -357,12 +357,16 @@ async fn a_session_start_on_a_plain_terminal_creates_an_adhoc_root() {
     // before the tailer-selection fix; the adapter's id is now the source of truth.)
     assert_eq!(node.runtime, "stub-runtime");
     assert_eq!(node.cwd, temp_cwd());
-    // Titled by the RUNTIME (the adapter's default_title), not the promoted shell.
-    // Previously inherited the terminal's title ("zsh"), which mislabelled the rail;
-    // for the real ClaudeAdapter this is "claude".
+    // Titled by its working folder + sequence number (`{folder}-agent-001`), not
+    // the promoted shell ("zsh").
+    let expected_folder = std::path::Path::new(&node.cwd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("temp_cwd has a folder name");
     assert_eq!(
-        node.title, "stub",
-        "ad-hoc agent must be titled by its runtime, not the shell"
+        node.title,
+        format!("{expected_folder}-agent-001"),
+        "ad-hoc agent must be titled by its folder + sequence number, not the shell"
     );
 
     // The terminal was promoted to an agent-terminal, cross-linked to the agent.
@@ -417,6 +421,15 @@ async fn an_adhoc_root_anchors_to_the_payload_cwd_not_the_spawn_cwd() {
     assert_eq!(
         node.cwd, cwd_b,
         "the agent must use the payload cwd, not the terminal's spawn cwd"
+    );
+    let expected_b_folder = dir_b
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("dir_b has a folder name");
+    assert_eq!(
+        node.title,
+        format!("{expected_b_folder}-agent-001"),
+        "the ad-hoc agent title must derive from the payload cwd, not the spawn cwd"
     );
 
     // And the terminal's meta cwd was synced to B, so a re-attach snapshot agrees.

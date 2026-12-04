@@ -20,6 +20,7 @@ import {
   useAppStore,
   type LayoutState,
 } from "../app/store";
+import { DEFAULT_AGENT_RUNTIME } from "../features/fleet/runtimes";
 import type {
   LeafNode,
   PaneId,
@@ -57,6 +58,7 @@ export function resetStore(): void {
     // rather than relying on a selector to launder a leak.
     s.lastFilePath = null;
     s.workspaceRoot = null;
+    s.defaultAgentRuntime = DEFAULT_AGENT_RUNTIME;
     s.recentProjects = [];
     s.browseRoots = [];
     s.editors = {};

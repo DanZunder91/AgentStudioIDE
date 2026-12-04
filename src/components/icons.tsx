@@ -341,3 +341,21 @@ export function EllipsisIcon({ size = 13 }: IconProps) {
     </svg>
   );
 }
+
+/** Claude (Anthropic) runtime mark: crisp 8-ray starburst spark, legible at 13px. */
+export function ClaudeIcon({ size = 13 }: IconProps) {
+  return (
+    <svg {...base(size, "runtime-claude")} strokeWidth={1.4}>
+      <path d="M8 2v12M2 8h12M3.75 3.75l8.5 8.5M12.25 3.75l-8.5 8.5" />
+    </svg>
+  );
+}
+
+/** Gemini (AGY) runtime mark: 4-point curved sparkle star. */
+export function GeminiIcon({ size = 13 }: IconProps) {
+  return (
+    <svg {...base(size, "runtime-agy")} fill="currentColor" stroke="none">
+      <path d="M8 1.2C8.45 5.1 10.9 7.55 14.8 8 10.9 8.45 8.45 10.9 8 14.8 7.55 10.9 5.1 8.45 1.2 8 5.1 7.55 7.55 5.1 8 1.2Z" />
+    </svg>
+  );
+}

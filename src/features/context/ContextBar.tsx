@@ -38,6 +38,7 @@ import { useEffect } from "react";
 
 import { useAppStore } from "../../app/store";
 import type { AgentNode } from "../../app/types";
+import { runtimeMeta } from "../fleet/runtimes";
 import {
   BUFFER_KEY,
   FREE_KEY,
@@ -61,9 +62,10 @@ import "./context.css";
 /** The caveat under every reading — asserted verbatim in tests. */
 export const CONTEXT_CAVEAT = "Estimated by the claude CLI for this session (same as /context)";
 
-/** The calm notes for the two "nothing to measure" selections. */
+/** The calm notes for the "nothing to measure" selections. */
 export const NO_SELECTION_NOTE = "Select an agent to see its context window";
 export const SUB_AGENT_NOTE = "Context is shown for root agents — select this agent's root to see its window";
+export const UNSUPPORTED_RUNTIME_NOTE = "Context window is currently available for Claude sessions";
 
 /** A circular-arrow refresh glyph — feature-local, for the reason `MetricsPanel`'s is. */
 function RefreshIcon(): React.JSX.Element {
@@ -104,11 +106,13 @@ function colourStyle(key: string): React.CSSProperties {
 type Target =
   | { kind: "none" }
   | { kind: "sub-agent" }
+  | { kind: "unsupported" }
   | { kind: "ready"; agentId: string; status: AgentNode["status"] };
 
 function targetOf(agent: AgentNode | null): Target {
   if (agent === null) return { kind: "none" };
   if (agent.parentId !== null) return { kind: "sub-agent" };
+  if (!(runtimeMeta(agent.runtime)?.supportsContext ?? false)) return { kind: "unsupported" };
   return { kind: "ready", agentId: agent.id, status: agent.status };
 }
 
@@ -217,7 +221,11 @@ export function ContextCard({ nowMs }: { nowMs: number }): React.JSX.Element {
         </>
       ) : (
         <p className="context-card__note" data-testid="context-note">
-          {target.kind === "none" ? NO_SELECTION_NOTE : SUB_AGENT_NOTE}
+          {target.kind === "none"
+            ? NO_SELECTION_NOTE
+            : target.kind === "sub-agent"
+              ? SUB_AGENT_NOTE
+              : UNSUPPORTED_RUNTIME_NOTE}
         </p>
       )}
     </section>

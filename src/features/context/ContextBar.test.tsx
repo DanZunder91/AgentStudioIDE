@@ -22,6 +22,7 @@ import {
   ContextCard,
   NO_SELECTION_NOTE,
   SUB_AGENT_NOTE,
+  UNSUPPORTED_RUNTIME_NOTE,
 } from "./ContextBar";
 import { resetContextStore, useContextStore } from "./contextStore";
 import type { ContextUsage } from "./contextTypes";
@@ -137,6 +138,23 @@ describe("what the selection lets the card measure", () => {
     select("ghost");
     render(<ContextCard nowMs={NOW} />);
     expect(screen.getByTestId("context-note")).toHaveTextContent(NO_SELECTION_NOTE);
+  });
+
+  it("an AGY root agent shows the unsupported-runtime note and never invokes context_usage", () => {
+    seedAgent({ id: "agy-root", runtime: "agy" });
+    select("agy-root");
+    render(<ContextCard nowMs={NOW} />);
+    expect(screen.getByTestId("context-note")).toHaveTextContent(UNSUPPORTED_RUNTIME_NOTE);
+    expect(screen.queryByTestId("context-refresh")).toBeNull();
+    expect(ipc.calls("context_usage")).toHaveLength(0);
+  });
+
+  it("an unknown runtime root agent also shows the unsupported-runtime note without invoking context_usage", () => {
+    seedAgent({ id: "unknown-root", runtime: "future-agent" });
+    select("unknown-root");
+    render(<ContextCard nowMs={NOW} />);
+    expect(screen.getByTestId("context-note")).toHaveTextContent(UNSUPPORTED_RUNTIME_NOTE);
+    expect(ipc.calls("context_usage")).toHaveLength(0);
   });
 });
 

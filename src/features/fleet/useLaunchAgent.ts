@@ -17,6 +17,7 @@ import { useAppStore } from "../../app/store";
 import { asTerminalId, type AgentId } from "../../app/types";
 import { configureTerminal, type TerminalSpawnOptions } from "../terminal";
 import { pushRecentProject } from "./fleetIpc";
+import type { AgentRuntimeId } from "./runtimes";
 
 /** Optional launch modifiers. Plain launches pass nothing. */
 export interface LaunchAgentOptions {
@@ -26,6 +27,11 @@ export interface LaunchAgentOptions {
    * pre-registration seam — see the note on `SpawnOptionsWithResume`.
    */
   resumeSessionId?: string;
+  /**
+   * Explicit agent runtime to launch ("claude-code", "agy", …).
+   * When omitted, `createAgent` uses the store's `defaultAgentRuntime`.
+   */
+  runtime?: AgentRuntimeId;
 }
 
 /**
@@ -48,7 +54,7 @@ export function useLaunchAgent(): (cwd: string, opts?: LaunchAgentOptions) => Ag
       void pushRecentProject(cwd).catch(() => {
         // Persisting recents is a nicety; never block the launch on it.
       });
-      const agentId = createAgent({ cwd });
+      const agentId = createAgent({ cwd, runtime: opts?.runtime });
       const resumeSessionId = opts?.resumeSessionId;
       if (resumeSessionId) {
         // Merge the resume key into the spawn options `createAgent` just

@@ -11,10 +11,12 @@
  */
 import { useCallback } from "react";
 
+import { useAppStore } from "../../app/store";
 import { asTerminalId, type AgentId } from "../../app/types";
 import { logWarn } from "../logs/logStore";
 import { writeTerminalNotice } from "../terminal/TerminalRegistry";
 import { agentResumeSession } from "./fleetIpc";
+import { normalizeAgentRuntime } from "./runtimes";
 import { useLaunchAgent } from "./useLaunchAgent";
 
 /** Plain-language reasons, keyed by the Rust error code. */
@@ -35,7 +37,11 @@ export function useResumeAgent(): (agentId: AgentId, cwd: string) => Promise<Age
     async (agentId: AgentId, cwd: string): Promise<AgentId | null> => {
       try {
         const resumeSessionId = await agentResumeSession(agentId);
-        return launch(cwd, { resumeSessionId });
+        const existingRuntime = useAppStore.getState().agents[agentId]?.runtime;
+        return launch(cwd, {
+          resumeSessionId,
+          runtime: normalizeAgentRuntime(existingRuntime),
+        });
       } catch (err) {
         const text = resumeRefusal(err);
         writeTerminalNotice(asTerminalId(agentId), text);

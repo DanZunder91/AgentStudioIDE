@@ -169,7 +169,14 @@ pub fn run() {
             // must exist before the supervisor spawns any PTY, because every PTY
             // gets them injected. If binding fails (no localhost?), the app still
             // runs — just without ad-hoc `claude` detection.
-            let adapters = || vec![Arc::new(agent::claude::ClaudeAdapter::new()) as _];
+            let adapters = || {
+                vec![
+                    Arc::new(agent::claude::ClaudeAdapter::new())
+                        as Arc<dyn agent::adapter::AgentAdapter>,
+                    Arc::new(agent::agy::AgyAdapter::new())
+                        as Arc<dyn agent::adapter::AgentAdapter>,
+                ]
+            };
             // The Agent Logs hub: every PTY's pump
             // taps into it, and the fan-out tailers feed it tool calls.
             let logs =

@@ -17,6 +17,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      defaultAgentRuntime: "agy",
       collapsedApiFolders: ["f-1"],
     });
     await expect(loadLayoutPrefs()).resolves.toEqual({
@@ -24,6 +25,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      defaultAgentRuntime: "agy",
       collapsedApiFolders: ["f-1"],
       views: [],
       activeViewId: null,
@@ -38,6 +40,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: [],
       focusFollowsAgent: false,
+      defaultAgentRuntime: null,
       collapsedApiFolders: [],
       views: [],
       activeViewId: null,
@@ -56,6 +59,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: ["/a"],
       focusFollowsAgent: false,
+      defaultAgentRuntime: null,
       // A prefs file written before saved-request folders existed omits this too.
       collapsedApiFolders: [],
       // …and one written before the center layout was persisted omits these.
@@ -155,6 +159,16 @@ describe("saveLayoutPrefs", () => {
         },
       ],
       activeViewId: "v-1",
+    };
+    await saveLayoutPrefs(prefs);
+    expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
+  });
+
+  it("round-trips defaultAgentRuntime through the save blob", async () => {
+    invoke.mockResolvedValue(undefined);
+    const prefs = {
+      ...EMPTY_LAYOUT_PREFS,
+      defaultAgentRuntime: "agy",
     };
     await saveLayoutPrefs(prefs);
     expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
