@@ -2,13 +2,15 @@
  * by default) and a per-folder `+`. `memo`'d on primitives like `<AgentRow>`, so a tick
  * re-renders nothing. */
 
-import { memo, useCallback, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { memo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 
 import { useAppStore } from "../../app/store";
 import { FolderIcon, PlusIcon } from "../../components/icons";
 import { projectColor, projectMonogram } from "./projectBadge";
 import { RuntimePickerMenu } from "./RuntimePickerMenu";
+import { runtimeLabel } from "./runtimes";
 import { useLaunchAgent } from "./useLaunchAgent";
+import { useRuntimeChoice } from "./useRuntimeChoice";
 import "./fleet.css";
 
 /** Drag MIME for reordering folder headers; the value is the folder path (it lands before the
@@ -69,9 +71,8 @@ function FolderGroupRowImpl({
   // folders that are not being interacted with.
   const [dragging, setDragging] = useState(false);
   const [dropTarget, setDropTarget] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const runtimeChoice = useRuntimeChoice((runtime) => launchAgent(path, { runtime }));
   const pickerAnchorRef = useRef<HTMLDivElement | null>(null);
-  const closePicker = useCallback(() => setPickerOpen(false), []);
 
   const stats = statParts(rollupRunning, rollupWaiting, rollupDone, rollupError);
   const attention = rollupError > 0;
@@ -177,19 +178,19 @@ function FolderGroupRowImpl({
           type="button"
           className="folder-group__add"
           aria-label={`New agent in ${name}`}
-          title="New agent in this folder"
-          aria-haspopup="menu"
-          aria-expanded={pickerOpen}
-          onClick={() => setPickerOpen((v) => !v)}
+          title={
+            runtimeChoice.skipMenu
+              ? `New agent in this folder · ${runtimeLabel(runtimeChoice.defaultRuntime)}`
+              : "New agent in this folder"
+          }
+          {...runtimeChoice.triggerProps}
         >
           <PlusIcon size={12} />
         </button>
         <RuntimePickerMenu
-          open={pickerOpen}
+          {...runtimeChoice.menuProps}
           anchorRef={pickerAnchorRef}
           ariaLabel={`Choose agent runtime in ${name}`}
-          onSelect={(runtime) => launchAgent(path, { runtime })}
-          onClose={closePicker}
         />
       </div>
     </li>

@@ -192,6 +192,26 @@ describe("FolderGroupRow", () => {
     expect(state().rootAgentIds).toHaveLength(0);
   });
 
+  it("with 'Don't ask' on, + launches the default agent in that folder without a menu", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      state().workspaceActions.setDefaultAgentRuntime("agy");
+      state().workspaceActions.setAlwaysUseDefaultAgent(true);
+    });
+    renderFolder({ path: "/w/gazelle", name: "gazelle" });
+
+    const addBtn = screen.getByRole("button", { name: "New agent in gazelle" });
+    expect(addBtn).not.toHaveAttribute("aria-haspopup");
+    expect(addBtn).toHaveAttribute("title", "New agent in this folder · AGY");
+
+    await user.click(addBtn);
+    expect(screen.queryByTestId("runtime-picker-menu")).not.toBeInTheDocument();
+    expect(state().rootAgentIds).toHaveLength(1);
+    const agent = state().agents[state().rootAgentIds[0]];
+    expect(agent.cwd).toBe("/w/gazelle");
+    expect(agent.runtime).toBe("agy");
+  });
+
   it("omits the stats line when there is nothing to summarize", () => {
     renderFolder({ rollupRunning: 0, rollupDone: 0, rollupError: 0 });
     expect(header()).not.toHaveTextContent("running");

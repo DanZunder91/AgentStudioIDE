@@ -112,6 +112,10 @@ pub struct LayoutPrefs {
     /// `None` lets the frontend fall back to its built-in default.
     #[serde(default, deserialize_with = "lenient")]
     pub default_agent_runtime: Option<String>,
+    /// The `+` buttons start [`Self::default_agent_runtime`] without asking which agent.
+    /// [`lenient`]: bad → `false`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub always_use_default_agent: bool,
 }
 
 /// Load prefs from `path`. **Any** failure — missing file, unreadable, corrupt
@@ -262,6 +266,7 @@ mod tests {
             views: views(),
             active_view_id: Some("v-2".into()),
             default_agent_runtime: Some("agy".into()),
+            always_use_default_agent: true,
         }
     }
 
@@ -560,6 +565,51 @@ mod tests {
             assert_eq!(
                 prefs.default_agent_runtime, None,
                 "bad defaultAgentRuntime must degrade to None: {junk}"
+            );
+        }
+    }
+
+    #[test]
+    fn always_use_default_agent_round_trips_as_camel_case() {
+        let f = Fixture::new("always-default-agent");
+        save(&f.store, &sample()).unwrap();
+        assert!(load(&f.store).always_use_default_agent);
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            json.contains("\"alwaysUseDefaultAgent\":true"),
+            "expected camelCase alwaysUseDefaultAgent in: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_always_use_default_agent_asks() {
+        let f = Fixture::new("pre-always-default-agent");
+        std::fs::write(
+            &f.store,
+            r#"{ "folderOrder": ["/a"], "defaultAgentRuntime": "agy" }"#,
+        )
+        .unwrap();
+        let prefs = load(&f.store);
+        assert_eq!(prefs.default_agent_runtime.as_deref(), Some("agy"));
+        assert!(!prefs.always_use_default_agent);
+    }
+
+    #[test]
+    fn a_malformed_always_use_default_agent_degrades_to_false_without_wiping_folder_order() {
+        let f = Fixture::new("bad-always-default-agent");
+        for junk in ["1", r#""yes""#, "[]", "null", r#"{"on":true}"#] {
+            let blob =
+                format!(r#"{{ "folderOrder": ["/a", "/b"], "alwaysUseDefaultAgent": {junk} }}"#);
+            std::fs::write(&f.store, &blob).unwrap();
+            let prefs = load(&f.store);
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "bad alwaysUseDefaultAgent must not wipe folderOrder: {junk}"
+            );
+            assert!(
+                !prefs.always_use_default_agent,
+                "bad value must read as false: {junk}"
             );
         }
     }

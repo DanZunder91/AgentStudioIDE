@@ -12,7 +12,7 @@ import {
   type RailGroupStyle,
 } from "../fleet/railGroupStyle";
 import { RuntimeIcon } from "../fleet/RuntimeIcon";
-import { AGENT_RUNTIMES } from "../fleet/runtimes";
+import { AGENT_RUNTIMES, runtimeLabel } from "../fleet/runtimes";
 import { ClaudeMcpItem } from "./ClaudeMcpItem";
 import "./settings.css";
 
@@ -104,6 +104,10 @@ export function SettingsMenu(): React.JSX.Element {
   );
   const setDefaultAgentRuntime = useAppStore(
     (s) => s.workspaceActions.setDefaultAgentRuntime,
+  );
+  const alwaysUseDefaultAgent = useAppStore((s) => s.alwaysUseDefaultAgent);
+  const setAlwaysUseDefaultAgent = useAppStore(
+    (s) => s.workspaceActions.setAlwaysUseDefaultAgent,
   );
   const railGroupStyle = useAppStore((s) => s.railGroupStyle);
   const setRailGroupStyle = useAppStore((s) => s.workspaceActions.setRailGroupStyle);
@@ -280,6 +284,27 @@ export function SettingsMenu(): React.JSX.Element {
                   <span>{rt.label}</span>
                 </button>
               ))}
+            </div>
+            <div className="settings-menu__row settings-menu__row--sub">
+              <label className="settings-menu__label" htmlFor="always-use-default-agent">
+                <span className="settings-menu__label-text">
+                  Don&rsquo;t ask, always use {runtimeLabel(defaultAgentRuntime)}
+                </span>
+                <span className="settings-menu__hint">
+                  The + buttons skip the Claude / AGY menu.
+                </span>
+              </label>
+              <button
+                type="button"
+                id="always-use-default-agent"
+                role="switch"
+                aria-checked={alwaysUseDefaultAgent}
+                className="settings-menu__switch"
+                data-testid="settings-always-default-agent"
+                onClick={() => setAlwaysUseDefaultAgent(!alwaysUseDefaultAgent)}
+              >
+                <span className="settings-menu__switch-knob" aria-hidden="true" />
+              </button>
             </div>
           </div>
 

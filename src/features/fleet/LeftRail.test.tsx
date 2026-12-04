@@ -586,6 +586,44 @@ describe("LeftRail — launch controls", () => {
   });
 });
 
+describe("LeftRail — \"Don't ask, always use\" (Settings)", () => {
+  const openProject = () => screen.getByRole("button", { name: "Open project folder" });
+
+  it("+ skips the runtime menu and opens the folder picker for the default agent", async () => {
+    const user = userEvent.setup();
+    dialog.open.mockResolvedValue("/w/chosen");
+    act(() => {
+      state().workspaceActions.setDefaultAgentRuntime("agy");
+      state().workspaceActions.setAlwaysUseDefaultAgent(true);
+    });
+    render(<LeftRail />);
+
+    const plusBtn = openProject();
+    expect(plusBtn).not.toHaveAttribute("aria-haspopup");
+    expect(plusBtn).not.toHaveAttribute("aria-expanded");
+    expect(plusBtn).toHaveAttribute("title", "Open a folder as a project · AGY");
+
+    await user.click(plusBtn);
+    expect(screen.queryByTestId("runtime-picker-menu")).not.toBeInTheDocument();
+    expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false });
+    const agentId = state().rootAgentIds[0];
+    expect(state().agents[agentId].cwd).toBe("/w/chosen");
+    expect(state().agents[agentId].runtime).toBe("agy");
+  });
+
+  it("switching it off brings the menu back", async () => {
+    const user = userEvent.setup();
+    act(() => state().workspaceActions.setAlwaysUseDefaultAgent(true));
+    render(<LeftRail />);
+    act(() => state().workspaceActions.setAlwaysUseDefaultAgent(false));
+
+    await user.click(openProject());
+    expect(screen.getByTestId("runtime-picker-menu")).toBeInTheDocument();
+    expect(openProject()).toHaveAttribute("aria-expanded", "true");
+    expect(dialog.open).not.toHaveBeenCalled();
+  });
+});
+
 describe("LeftRail — hostile telemetry", () => {
   it("renders a cyclic forest instead of hanging", () => {
     // `flattenFleet`'s seen-set is what stands between malformed telemetry and

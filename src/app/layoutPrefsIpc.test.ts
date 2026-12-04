@@ -18,6 +18,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
       defaultAgentRuntime: "agy",
+      alwaysUseDefaultAgent: true,
       collapsedApiFolders: ["f-1"],
     });
     await expect(loadLayoutPrefs()).resolves.toEqual({
@@ -26,6 +27,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
       defaultAgentRuntime: "agy",
+      alwaysUseDefaultAgent: true,
       railGroupStyle: null,
       collapsedApiFolders: ["f-1"],
       views: [],
@@ -42,6 +44,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: [],
       focusFollowsAgent: false,
       defaultAgentRuntime: null,
+      alwaysUseDefaultAgent: false,
       railGroupStyle: null,
       collapsedApiFolders: [],
       views: [],
@@ -62,6 +65,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: ["/a"],
       focusFollowsAgent: false,
       defaultAgentRuntime: null,
+      alwaysUseDefaultAgent: false,
       // …and one written before the project styles existed has no style (the store
       // reads null as the default, Framed card).
       railGroupStyle: null,

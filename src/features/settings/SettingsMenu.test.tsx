@@ -36,7 +36,8 @@ import { SettingsMenu } from "./SettingsMenu";
 
 const popover = () => screen.queryByTestId("settings-popover");
 const trigger = () => screen.getByLabelText("Settings");
-const switchEl = () => screen.getByRole("switch");
+const switchEl = () => screen.getByRole("switch", { name: /Focus follows agent/ });
+const alwaysSwitch = () => screen.getByTestId("settings-always-default-agent");
 
 beforeEach(() => {
   resetStore();
@@ -228,6 +229,42 @@ describe("SettingsMenu", () => {
     fireEvent.click(claudeRadio);
     expect(useAppStore.getState().defaultAgentRuntime).toBe("claude-code");
     expect(claudeRadio).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("'Don't ask' is off by default, names the default agent, and persists when switched", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(alwaysSwitch()).toHaveAttribute("role", "switch");
+    expect(alwaysSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: /always use Claude/ })).toBe(alwaysSwitch());
+    expect(screen.getByText("The + buttons skip the Claude / AGY menu.")).toBeInTheDocument();
+
+    fireEvent.click(alwaysSwitch());
+    expect(useAppStore.getState().alwaysUseDefaultAgent).toBe(true);
+    expect(alwaysSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ alwaysUseDefaultAgent: true }),
+    );
+
+    // The label follows the runtime picked above it.
+    fireEvent.click(screen.getByRole("radio", { name: "AGY" }));
+    expect(screen.getByRole("switch", { name: /always use AGY/ })).toBe(alwaysSwitch());
+
+    fireEvent.click(alwaysSwitch());
+    expect(useAppStore.getState().alwaysUseDefaultAgent).toBe(false);
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ alwaysUseDefaultAgent: false }),
+    );
+  });
+
+  it("reflects a persisted 'Don't ask' (on → aria-checked=true)", () => {
+    useAppStore.setState((s) => {
+      s.alwaysUseDefaultAgent = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    expect(alwaysSwitch()).toHaveAttribute("aria-checked", "true");
   });
 });
 

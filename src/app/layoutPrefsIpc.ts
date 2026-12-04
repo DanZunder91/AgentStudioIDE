@@ -48,6 +48,7 @@ export interface LayoutPrefs {
   collapsedRoots: string[];
   focusFollowsAgent?: boolean;
   defaultAgentRuntime?: string | null;
+  alwaysUseDefaultAgent?: boolean;
   /** How the agent rail draws projects (`railGroupStyle.ts`). A plain string, not the union, so a
    * newer build's value round-trips untouched instead of failing to load. */
   railGroupStyle?: string | null;
@@ -66,6 +67,7 @@ export const EMPTY_LAYOUT_PREFS: LayoutPrefs = {
   collapsedRoots: [],
   focusFollowsAgent: false,
   defaultAgentRuntime: null,
+  alwaysUseDefaultAgent: false,
   railGroupStyle: null,
   collapsedApiFolders: [],
   views: [],
@@ -83,6 +85,7 @@ export async function loadLayoutPrefs(): Promise<LayoutPrefs> {
       collapsedRoots: prefs.collapsedRoots ?? [],
       focusFollowsAgent: prefs.focusFollowsAgent ?? false,
       defaultAgentRuntime: prefs.defaultAgentRuntime ?? null,
+      alwaysUseDefaultAgent: prefs.alwaysUseDefaultAgent ?? false,
       railGroupStyle: prefs.railGroupStyle ?? null,
       collapsedApiFolders: prefs.collapsedApiFolders ?? [],
       views: prefs.views ?? [],
