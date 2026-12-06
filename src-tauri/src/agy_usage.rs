@@ -3,6 +3,7 @@
 //! A reset of 1970-01-01 means no window is running, so it becomes `None`, never a date.
 
 use std::process::Stdio;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -19,6 +20,19 @@ use crate::usage::{
 /// One `agy usage` call asks the AGY service and takes ~4 s; 20 s still self-clears.
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// agy's own switch that stops a poll from spawning `agy --bg-updater`: on Windows that detached
+/// child opens a visible terminal about every 15 min. Interactive agy sessions still update.
+const NO_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+
+/// With the poll's own updater off, the app runs `agy update` itself, hidden, at most this often.
+const UPDATE_EVERY_MS: i64 = 60 * 60 * 1000;
+
+/// A whole `agy update` (check + download) gets this long; `kill_on_drop` ends a wedged one.
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// When the last hidden `agy update` started (unix ms); 0 = not yet this app run.
+static LAST_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
+
 /// Longest JSON `status` echoed into an error detail.
 const STATUS_MAX_CHARS: usize = 40;
 
@@ -28,8 +42,37 @@ const STATUS_MAX_CHARS: usize = 40;
 pub async fn agy_usage() -> Result<UsageSnapshot, String> {
     let agy = crate::agent::agy::resolve_invocation()
         .map_err(|_| "cli-missing: the agy CLI could not be found".to_string())?;
+    if update_due(&LAST_UPDATE_MS, now_ms()) {
+        let agy = agy.clone();
+        tauri::async_runtime::spawn(async move { run_update_cli(&agy).await });
+    }
     let captured = run_usage_cli(&agy).await?;
     interpret(&captured, now_ms())
+}
+
+/// True at most once per [`UPDATE_EVERY_MS`] (and on the first poll); claims the slot atomically
+/// so overlapping polls never start two updates.
+fn update_due(last: &AtomicI64, now: i64) -> bool {
+    let prev = last.load(Ordering::Relaxed);
+    if prev != 0 && now - prev < UPDATE_EVERY_MS {
+        return false;
+    }
+    last.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
+/// `agy update` with no console window, output discarded: it keeps agy current without the
+/// terminal its own `--bg-updater` opens. A failure only means the next hour tries again.
+async fn run_update_cli(agy: &crate::agent::agy::AgyInvocation) {
+    let mut cmd = Command::new(&agy.program);
+    cmd.args(agy.with_args(["update".to_string()]))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .no_window();
+    if let Ok(mut child) = cmd.spawn() {
+        let _ = tokio::time::timeout(UPDATE_TIMEOUT, child.wait()).await;
+    }
 }
 
 /// Spawn `agy usage --json` with null stdin and cwd = home, bounded by [`CLI_TIMEOUT`];
@@ -37,6 +80,7 @@ pub async fn agy_usage() -> Result<UsageSnapshot, String> {
 async fn run_usage_cli(agy: &crate::agent::agy::AgyInvocation) -> Result<Captured, String> {
     let mut cmd = Command::new(&agy.program);
     cmd.args(agy.with_args(["usage".to_string(), "--json".to_string()]))
+        .env(NO_AUTO_UPDATE.0, NO_AUTO_UPDATE.1)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -263,6 +307,23 @@ fn parse_reset(raw: Option<&str>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_poll_never_starts_agys_own_updater() {
+        // The name agy reads; a typo here brings the 15-minute terminal window back.
+        assert_eq!(NO_AUTO_UPDATE, ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"));
+    }
+
+    #[test]
+    fn a_hidden_update_runs_on_the_first_poll_then_at_most_hourly() {
+        let last = AtomicI64::new(0);
+        let t0 = 1_000_000_000_000;
+        assert!(update_due(&last, t0));
+        assert!(!update_due(&last, t0 + 5_000));
+        assert!(!update_due(&last, t0 + UPDATE_EVERY_MS - 1));
+        assert!(update_due(&last, t0 + UPDATE_EVERY_MS));
+        assert!(!update_due(&last, t0 + UPDATE_EVERY_MS + 1));
+    }
 
     /// Same shape as a real `agy usage --json` run, with made-up readings.
     const FIXTURE: &str = include_str!("../tests/fixtures/agy/usage.json");
