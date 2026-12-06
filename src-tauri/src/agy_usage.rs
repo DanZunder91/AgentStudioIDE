@@ -21,8 +21,9 @@ use crate::usage::{
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// agy's own switch that stops a poll from spawning `agy --bg-updater`: on Windows that detached
-/// child opens a visible terminal about every 15 min. Interactive agy sessions still update.
-const NO_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+/// child opens a visible terminal about every 15 min. agy 1.5.25 honours only "true" ("1" is
+/// ignored); its log then says "Auto-update disabled via environment variable".
+const NO_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
 
 /// With the poll's own updater off, the app runs `agy update` itself, hidden, at most this often.
 const UPDATE_EVERY_MS: i64 = 60 * 60 * 1000;
@@ -310,8 +311,9 @@ mod tests {
 
     #[test]
     fn the_poll_never_starts_agys_own_updater() {
-        // The name agy reads; a typo here brings the 15-minute terminal window back.
-        assert_eq!(NO_AUTO_UPDATE, ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"));
+        // The name and value agy reads ("1" is ignored); a change here brings the 15-minute
+        // terminal window back.
+        assert_eq!(NO_AUTO_UPDATE, ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"));
     }
 
     #[test]
