@@ -324,6 +324,9 @@ pub fn render_with(parts: &UrlParts, password: &PasswordSlot) -> Result<String, 
     // move it.
     let userinfo_password = match parts.password_param {
         Some(_) => &PasswordSlot::None,
+        // The Mongo driver refuses `://:pw@` outright, so with no user the password stays off the
+        // string; open pairs it with the User field (`mongo::fill_credential_gaps`).
+        None if parts.family == DbFamily::Mongodb && parts.user.is_empty() => &PasswordSlot::None,
         None => password,
     };
     match userinfo_password {
@@ -1197,6 +1200,30 @@ mod tests {
         assert_eq!(
             build(&i).unwrap(),
             "redis://:{{REDIS_PASSWORD}}@db.internal:6379/maestro"
+        );
+    }
+
+    /// Mongo has no password-only form: the driver refuses `://:pw@`, so a user-less save keeps
+    /// the reference off the string (the Redis test above is the control: there it belongs).
+    #[test]
+    fn a_mongo_string_without_a_user_never_gets_a_password_in_its_userinfo() {
+        let mut i = input(DbEngineId::Mongodb);
+        i.user = String::new();
+        i.password_ref = "{{MONGO_PASSWORD}}".into();
+        assert!(!build(&i).unwrap().contains('@'), "{}", build(&i).unwrap());
+
+        let pasted = "mongodb+srv://:s3cret@c.example.net/?tls=true";
+        let split = split_url_credentials(pasted).unwrap();
+        assert_eq!(split.password.as_deref(), Some("s3cret"));
+        let stored = render_with_ref(&split.parts, "MONGO_PASSWORD").unwrap();
+        assert_eq!(stored, "mongodb+srv://c.example.net/?tls=true");
+
+        // With a user the reference goes back into the userinfo as before.
+        let named = split_url_credentials("mongodb+srv://ro:s3cret@c.example.net/").unwrap();
+        let stored = render_with_ref(&named.parts, "MONGO_PASSWORD").unwrap();
+        assert_eq!(
+            stored,
+            "mongodb+srv://ro:{{MONGO_PASSWORD}}@c.example.net/?tls=true"
         );
     }
 
