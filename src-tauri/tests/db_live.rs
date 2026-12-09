@@ -3306,6 +3306,260 @@ mod db_live_mongo {
             sets[0].rows
         );
     }
+
+    /* ─────────── a URL-only string with no user, saved with a typed password ─────────── */
+
+    /// No userinfo and no path: the user can only come from the User field, never the string.
+    fn userless_url() -> String {
+        format!("mongodb://{HOST}:{PORT}/?authSource=admin")
+    }
+
+    /// The "URL only" draft the dialog sends: that string, the User field as given, `forever`.
+    fn userless_draft(
+        name: &str,
+        user: &str,
+    ) -> agent_studio_scaffold_lib::db::model::DbConnectionInput {
+        serde_json::from_str(&format!(
+            r#"{{"name":"{name}","engine":"mongodb","host":"{HOST}","port":{PORT},
+                "database":"","user":"{user}","passwordRef":"",
+                "savePassword":"forever","sslMode":"disable","options":{{"authSource":"admin"}},
+                "readOnly":true,"rowLimit":500,"timeoutMs":30000,"url":{url}}}"#,
+            url = serde_json::to_string(&userless_url()).unwrap(),
+        ))
+        .expect("the draft is the contract's shape")
+    }
+
+    /// Its own store and Vault per test (pid + thread): parallel live tests must not share files.
+    fn userless_paths(tag: &str) -> (std::path::PathBuf, agent_studio_scaffold_lib::db::Paths) {
+        let dir = std::env::temp_dir().join(format!(
+            "agentstudio-db-live-mongo-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let paths = agent_studio_scaffold_lib::db::Paths::in_dir(&dir);
+        (dir, paths)
+    }
+
+    /// Open a saved connection by id and read seeded document 2. `find` needs auth on this
+    /// fixture, so the row coming back proves the credential reached the server.
+    async fn open_by_id_and_read(
+        paths: &agent_studio_scaffold_lib::db::Paths,
+        id: &str,
+    ) -> Result<Vec<DbResultSet>, agent_studio_scaffold_lib::db::error::DbError> {
+        let opened = agent_studio_scaffold_lib::db::open(paths, id, None).await?;
+        let session_id = opened.session_id;
+        let sets = agent_studio_scaffold_lib::db::query(
+            &session_id,
+            format!(
+                r#"{{"find": "tracks", "filter": {{"_id": {{"$oid": "{DOC2}"}}}},
+                     "projection": {{"_id": 0, "title": 1}}, "$db": "{DATABASE}"}}"#
+            ),
+            DbRunMode::Statement,
+            None,
+        )
+        .await;
+        agent_studio_scaffold_lib::db::db_close(session_id).await;
+        sets
+    }
+
+    /// The refusal for a password with no user anywhere: `invalid-config`, our sentence and not
+    /// the driver's, and no secret in it. `what` names the path that produced `err`.
+    fn assert_password_but_no_user(
+        err: &agent_studio_scaffold_lib::db::error::DbError,
+        what: &str,
+    ) {
+        assert_eq!(
+            err.code,
+            agent_studio_scaffold_lib::db::error::DbErrorCode::InvalidConfig,
+            "{what}: expected invalid-config, got {}: {}",
+            err.code.as_str(),
+            err.message
+        );
+        assert!(
+            err.message.contains("password but no user"),
+            "{what}: the refusal must say why: {}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("username and mechanism"),
+            "{what}: the driver's parse error leaked instead of the refusal: {}",
+            err.message
+        );
+        assert!(!err.message.contains(PASSWORD), "{what}: {}", err.message);
+    }
+
+    /// A userless string + User field + password, saved `forever`, must persist with no userinfo
+    /// (no `:{{VAR}}@`) and open by id with the User field's account.
+    #[test]
+    #[ignore = "needs the Docker fixture — run with --ignored"]
+    fn a_userless_url_saved_with_the_user_field_and_a_password_stays_credential_free_and_opens() {
+        let (dir, paths) = userless_paths("userless-user");
+        let saved = agent_studio_scaffold_lib::db::upsert(
+            &paths,
+            userless_draft("Mongo Userless", USER),
+            Some(PASSWORD),
+        )
+        .unwrap_or_else(|e| panic!("upsert failed: {} ({})", e.message, e.code.as_str()));
+
+        // What is on disk, not only what `upsert` returned.
+        let stored = agent_studio_scaffold_lib::db::store::load(&paths.store)
+            .connections
+            .into_iter()
+            .find(|c| c.id == saved.id)
+            .expect("the record was written");
+        let url = stored.url.clone().expect("a URL-only record keeps its url");
+        assert!(!url.contains('@'), "a userinfo was rendered: {url}");
+        assert!(
+            !url.contains(":{{"),
+            "the reference went into the userinfo: {url}"
+        );
+        assert!(
+            agent_studio_scaffold_lib::db::secret::is_ref(&stored.password_ref),
+            "the record must keep its Vault reference: {:?}",
+            stored.password_ref
+        );
+        let store_text = std::fs::read_to_string(&paths.store).expect("the store was written");
+        assert!(!store_text.contains(PASSWORD), "{store_text}");
+        let vault_text = std::fs::read_to_string(&paths.vault).expect("the Vault was written");
+        assert!(
+            vault_text.contains(PASSWORD),
+            "the password never reached the Vault"
+        );
+
+        let sets = rt()
+            .block_on(open_by_id_and_read(&paths, &saved.id))
+            .unwrap_or_else(|e| panic!("open by id failed: {} ({})", e.message, e.code.as_str()));
+        assert_eq!(sets[0].kind, DbResultKind::Rows, "{sets:#?}");
+        assert_eq!(sets[0].rows, vec![vec![Some("Bluewater".to_string())]]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same string and password with the User field empty: no user anywhere, so open is
+    /// refused as invalid-config in our words, never the driver's parse error.
+    #[test]
+    #[ignore = "needs the Docker fixture — run with --ignored"]
+    fn a_userless_url_with_an_empty_user_field_is_refused_at_open_as_password_but_no_user() {
+        let (dir, paths) = userless_paths("userless-nouser");
+        let saved = agent_studio_scaffold_lib::db::upsert(
+            &paths,
+            userless_draft("Mongo No User", ""),
+            Some(PASSWORD),
+        )
+        .unwrap_or_else(|e| panic!("upsert failed: {} ({})", e.message, e.code.as_str()));
+
+        let err = rt()
+            .block_on(open_by_id_and_read(&paths, &saved.id))
+            .expect_err("a password with no user must not open");
+        assert_password_but_no_user(&err, "open");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A record already saved in the broken shape (`mongodb://:{{VAR}}@host`, user in the User
+    /// field) must still open: the empty-username userinfo is dropped before the driver parses.
+    #[test]
+    #[ignore = "needs the Docker fixture — run with --ignored"]
+    fn a_stored_url_with_an_empty_username_in_its_userinfo_still_opens() {
+        let (dir, paths) = userless_paths("userless-legacy");
+        // Seeds the Vault through the ordinary save, so the reference name comes from `upsert`.
+        let saved = agent_studio_scaffold_lib::db::upsert(
+            &paths,
+            userless_draft("Mongo Legacy", USER),
+            Some(PASSWORD),
+        )
+        .unwrap_or_else(|e| panic!("upsert failed: {} ({})", e.message, e.code.as_str()));
+        let reference = saved.password_ref.clone();
+        assert!(
+            agent_studio_scaffold_lib::db::secret::is_ref(&reference),
+            "expected a reference: {reference}"
+        );
+
+        // Rewrite the record into the broken shape that records already on disk can carry.
+        let mut store = agent_studio_scaffold_lib::db::store::load(&paths.store);
+        let record = store
+            .connections
+            .iter_mut()
+            .find(|c| c.id == saved.id)
+            .expect("the record was written");
+        record.url = Some(format!(
+            "mongodb://:{reference}@{HOST}:{PORT}/?authSource=admin"
+        ));
+        assert_eq!(record.user, USER);
+        agent_studio_scaffold_lib::db::store::save(&paths.store, &store).expect("save the store");
+        let reloaded = agent_studio_scaffold_lib::db::store::load(&paths.store);
+        assert!(
+            reloaded.connections[0]
+                .url
+                .as_deref()
+                .is_some_and(|u| u.starts_with(&format!("mongodb://:{reference}@"))),
+            "the legacy shape did not survive the round trip: {:?}",
+            reloaded.connections[0].url
+        );
+
+        let sets = rt()
+            .block_on(open_by_id_and_read(&paths, &saved.id))
+            .unwrap_or_else(|e| {
+                panic!(
+                    "a record saved in the old shape no longer opens: {} ({})",
+                    e.message,
+                    e.code.as_str()
+                )
+            });
+        assert_eq!(sets[0].kind, DbResultKind::Rows, "{sets:#?}");
+        assert_eq!(sets[0].rows, vec![vec![Some("Bluewater".to_string())]]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Test Connection on the no-user draft must refuse exactly as open does, so a test that
+    /// passes cannot be followed by an open that fails. The filled User field is the control.
+    #[test]
+    #[ignore = "needs the Docker fixture — run with --ignored"]
+    fn test_connection_refuses_a_password_with_no_user_the_same_way_open_does() {
+        let (dir, paths) = userless_paths("userless-test");
+
+        let err = rt()
+            .block_on(agent_studio_scaffold_lib::db::test_connection(
+                &paths,
+                userless_draft("Mongo No User", ""),
+                Some(PASSWORD.to_string()),
+            ))
+            .expect_err("Test Connection must refuse a password with no user");
+        assert_password_but_no_user(&err, "test connection");
+
+        // Open on the same draft, saved, gives the same answer.
+        let saved = agent_studio_scaffold_lib::db::upsert(
+            &paths,
+            userless_draft("Mongo No User", ""),
+            Some(PASSWORD),
+        )
+        .unwrap_or_else(|e| panic!("upsert failed: {} ({})", e.message, e.code.as_str()));
+        let open_err = rt()
+            .block_on(open_by_id_and_read(&paths, &saved.id))
+            .expect_err("open must refuse it too");
+        assert_password_but_no_user(&open_err, "open");
+        assert_eq!(open_err.code, err.code, "Test and Open disagree");
+
+        let ok = rt()
+            .block_on(agent_studio_scaffold_lib::db::test_connection(
+                &paths,
+                userless_draft("Mongo With User", USER),
+                Some(PASSWORD.to_string()),
+            ))
+            .unwrap_or_else(|e| {
+                panic!(
+                    "with the User field filled, Test Connection must pass: {} ({})",
+                    e.message,
+                    e.code.as_str()
+                )
+            });
+        assert!(ok.ok, "{ok:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A record with no port dials the standard port (5432/3306): a byte pump there forwards to the

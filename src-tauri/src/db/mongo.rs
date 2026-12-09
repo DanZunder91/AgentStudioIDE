@@ -2,6 +2,7 @@
 //! null, so a `notice` and the `absent` mask carry that third state. Read-only is a client-side
 //! allowlist plus a `$out`/`$merge` walk. TLS trusts webpki-roots only; a configured CA is refused.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -83,9 +84,13 @@ impl MongoEngine {
             ));
         }
 
+        // A password from a userinfo with no user name, dropped below; it still needs a user.
+        let mut dropped_password = false;
         let mut opts = match &cfg.url {
             Some(url) => {
-                let mut opts = options_from_connection_string(url, cfg).await?;
+                let (url, dropped) = drop_userless_userinfo(url);
+                dropped_password = dropped;
+                let mut opts = options_from_connection_string(&url, cfg).await?;
                 fill_credential_gaps(cfg, &mut opts);
                 // Fill-the-gap rule for the database: a URI without a path takes the Database
                 // field, else `command_database` falls back to `admin` (see
@@ -103,9 +108,10 @@ impl MongoEngine {
                     FormDial::Uri(uri) => options_from_connection_string(&uri, cfg).await?,
                     // `ClientOptions` is `#[non_exhaustive]` and its typed builder changes type per
                     // setter, so conditional fields are assigned on the built value.
-                    FormDial::Host(address) => {
-                        ClientOptions::builder().hosts(vec![address]).build()
-                    }
+                    FormDial::Host(address) => match seed_list_options(cfg).await {
+                        Some(opts) => opts,
+                        None => ClientOptions::builder().hosts(vec![address]).build(),
+                    },
                 };
                 // Common to both shapes: the credential never travels inside a URI on the form
                 // path, so a resolved password cannot end up in a string that gets logged.
@@ -118,6 +124,11 @@ impl MongoEngine {
                 opts
             }
         };
+        // Refused rather than dialled unauthenticated: Atlas answers `hello` without a login, so
+        // Test would pass and the first real command would fail. Test and Open share this path.
+        if opts.credential.is_none() && (dropped_password || !cfg.password.is_empty()) {
+            return Err(DbError::invalid_config(PASSWORD_WITHOUT_USER));
+        }
 
         // Applied AFTER the URL branch on purpose: these are the fields the dialog owns, and a
         // pasted string that did not mention them should still get the app's timeouts.
@@ -173,10 +184,64 @@ fn form_dial(cfg: &ResolvedConfig) -> FormDial {
     }
 }
 
+/// How long the seed-list probe may wait on DNS before the host is dialled as typed.
+const SEED_LIST_PROBE: Duration = Duration::from_secs(3);
+
+/// Whether a typed host may be a DNS seed list: a dotted name (not an IP literal) on no port or
+/// the default one, which the dialog shows pre-filled.
+fn may_be_seed_list(cfg: &ResolvedConfig) -> bool {
+    let host = cfg.host.trim();
+    matches!(cfg.port, None | Some(27017))
+        && host.contains('.')
+        && host.parse::<std::net::IpAddr>().is_err()
+}
+
+/// A cluster name entered as a plain host (Atlas's has no address record, only
+/// `_mongodb._tcp` SRV): dialled as the seed list it is. `None` → dial the host as typed.
+async fn seed_list_options(cfg: &ResolvedConfig) -> Option<ClientOptions> {
+    if !may_be_seed_list(cfg) {
+        return None;
+    }
+    let uri = srv_uri(cfg);
+    let lookup = options_from_connection_string(&uri, cfg);
+    tokio::time::timeout(SEED_LIST_PROBE, lookup)
+        .await
+        .ok()?
+        .ok()
+}
+
 /// The driver's `mongodb+srv://` URI for a form SRV connection: host only. No credential (it
 /// travels as a [`Credential`]) and never a port; the host was validated by `url::normalise_host`.
 fn srv_uri(cfg: &ResolvedConfig) -> String {
     format!("mongodb+srv://{}/", cfg.host.trim())
+}
+
+/// Why a password with nobody to sign in as is refused; the live tests match `password but no user`.
+const PASSWORD_WITHOUT_USER: &str =
+    "MongoDB signs in as a named user, and this connection has a password but no user. Fill in \
+     the User field, or put the user in the connection string (`USER@host`).";
+
+/// `uri` without a userinfo that has no user name (`scheme://:pw@host`, which earlier saves wrote
+/// and the driver refuses), plus whether it held a password. Splits where the driver does: the
+/// first `?`, the last `@` before it, the first `:` in the userinfo.
+fn drop_userless_userinfo(uri: &str) -> (Cow<'_, str>, bool) {
+    let Some(scheme_end) = uri.find("://").map(|i| i + 3) else {
+        return (Cow::Borrowed(uri), false);
+    };
+    let after_scheme = &uri[scheme_end..];
+    let pre_options = after_scheme.split('?').next().unwrap_or(after_scheme);
+    let Some(at) = pre_options.rfind('@') else {
+        return (Cow::Borrowed(uri), false);
+    };
+    let (user, password) = match pre_options[..at].split_once(':') {
+        Some((user, password)) => (user, password),
+        None => (&pre_options[..at], ""),
+    };
+    if !user.is_empty() {
+        return (Cow::Borrowed(uri), false);
+    }
+    let rebuilt = format!("{}{}", &uri[..scheme_end], &after_scheme[at + 1..]);
+    (Cow::Owned(rebuilt), !password.is_empty())
 }
 
 /// `ClientOptions` from a URI in two steps: `ConnectionString::parse` is pure (failure =
@@ -1355,6 +1420,85 @@ fn server_selection_failure(message: &str) -> Failure {
     }
 }
 
+/// One server out of the driver's server-selection text (`{ Address: h:p, Type: RsSecondary, … }`).
+#[derive(Debug, PartialEq, Eq)]
+struct SeenServer<'a> {
+    address: &'a str,
+    kind: &'a str,
+    dns_failed: bool,
+}
+
+/// The servers a server-selection message lists, read off the driver's `ServerInfo` display.
+fn seen_servers(message: &str) -> Vec<SeenServer<'_>> {
+    message
+        .split("{ Address: ")
+        .skip(1)
+        .map(|segment| {
+            let mut halves = segment.splitn(2, ", Type: ");
+            let address = halves.next().unwrap_or_default().trim();
+            let kind = halves
+                .next()
+                .and_then(|rest| rest.split([',', ' ']).next())
+                .unwrap_or("Unknown");
+            let dns_failed = segment.contains("failed to lookup address information");
+            SeenServer {
+                address,
+                kind,
+                dns_failed,
+            }
+        })
+        .collect()
+}
+
+/// A member's role as a person says it.
+fn role_name(kind: &str) -> &str {
+    match kind {
+        "RsPrimary" => "primary",
+        "RsSecondary" => "secondary",
+        "RsArbiter" => "arbiter",
+        "Mongos" => "mongos",
+        "Standalone" => "standalone",
+        other => other,
+    }
+}
+
+/// A server-selection failure as a sentence. DNS failures name their hosts and the members that
+/// did answer, instead of the topology dump: a member answering means the cluster is reachable.
+fn describe_server_selection(message: &str) -> DbError {
+    let failure = server_selection_failure(message);
+    let servers = seen_servers(message);
+    let unresolved: Vec<&str> = servers
+        .iter()
+        .filter(|s| s.dns_failed)
+        .map(|s| s.address)
+        .collect();
+    if failure != Failure::Unreachable || unresolved.is_empty() {
+        return describe(failure, message);
+    }
+    let mut text = format!(
+        "DNS could not resolve {} — the name is not known. Check the host name, and any VPN or \
+         DNS proxy in the way, then try again.",
+        unresolved.join(", ")
+    );
+    let answered: Vec<String> = servers
+        .iter()
+        .filter(|s| s.kind != "Unknown")
+        .map(|s| format!("{} ({})", s.address, role_name(s.kind)))
+        .collect();
+    if !answered.is_empty() {
+        text.push_str(&format!(" Only {} answered", answered.join(", ")));
+        if message.contains("ReadPreference(Primary)") {
+            text.push_str(
+                ", and this connection reads from the primary: to read from any member that \
+                 answers, set Read preference to secondaryPreferred under Advanced.",
+            );
+        } else {
+            text.push('.');
+        }
+    }
+    DbError::new(DbErrorCode::Network, text)
+}
+
 /// An `io::Error` → the reachability advice that fits it. Split out for the same reason
 /// [`describe`] is: this is a decision, and a decision needs a test that can reach it.
 fn describe_io(kind: std::io::ErrorKind, detail: &str) -> DbError {
@@ -1411,9 +1555,7 @@ fn map_mongo_error(e: &MongoError) -> DbError {
         ErrorKind::Authentication { message, .. } => describe(Failure::Credentials, message),
         ErrorKind::InvalidTlsConfig { message, .. } => describe(Failure::TlsConfig, message),
         ErrorKind::DnsResolve { message, .. } => describe(Failure::Dns, message),
-        ErrorKind::ServerSelection { message, .. } => {
-            describe(server_selection_failure(message), message)
-        }
+        ErrorKind::ServerSelection { message, .. } => describe_server_selection(message),
         ErrorKind::Io(io) => describe_io(io.kind(), &io.to_string()),
         ErrorKind::ConnectionPoolCleared { message, .. } => describe(Failure::PoolReset, message),
         ErrorKind::InvalidArgument { message, .. } => describe(Failure::BadSetting, message),
@@ -2225,15 +2367,91 @@ mod tests {
         assert_eq!(credential.username.as_deref(), Some("catalog_ro"));
         assert_eq!(credential.password.as_deref(), Some("s3cret-hunter2"));
 
-        // …and with no user configured either there is nothing to authenticate as, which is the
-        // same call the form path makes one line below `fill_credential_gaps`: Mongo's mechanisms
-        // authenticate a NAMED account, so a password with no user is not a credential.
+        // With no user and no password there is nothing to authenticate as: a no-auth server.
         c.user = String::new();
+        c.password = String::new();
         assert!(MongoEngine::client_options(&c)
             .await
             .expect("parse")
             .credential
             .is_none());
+    }
+
+    /// The saved shape that broke Atlas (`:pw@`, no user): opens with the User field's name and
+    /// the record's password, where the driver alone refused the string before reading the field.
+    #[tokio::test]
+    async fn a_saved_string_with_a_password_and_no_user_signs_in_as_the_user_field() {
+        let mut c = cfg(); // user `catalog_ro`, password `s3cret-hunter2`
+        c.url = Some("mongodb://:s3cret-hunter2@other.host:27018/?tls=true".into());
+        let opts = MongoEngine::client_options(&c).await.expect("parse");
+        let credential = opts.credential.expect("the User field names the account");
+        assert_eq!(credential.username.as_deref(), Some("catalog_ro"));
+        assert_eq!(credential.password.as_deref(), Some("s3cret-hunter2"));
+    }
+
+    /// A password with no user anywhere is refused on both paths, naming the fix, rather than
+    /// dialled unauthenticated (Test passed that way) or handed to the driver's own wording.
+    #[tokio::test]
+    async fn a_password_with_no_user_anywhere_is_refused_and_says_where_the_user_goes() {
+        let urls = [
+            None,
+            Some("mongodb://other.host:27018/?tls=true"),
+            Some("mongodb://:s3cret-hunter2@other.host:27018/?tls=true"),
+        ];
+        for url in urls {
+            let mut c = cfg();
+            c.user = String::new();
+            c.url = url.map(str::to_string);
+            let err = MongoEngine::client_options(&c)
+                .await
+                .expect_err("a password needs a user");
+            assert_eq!(err.code, DbErrorCode::InvalidConfig, "{url:?}");
+            assert!(
+                err.message.contains("password but no user"),
+                "{}",
+                err.message
+            );
+            assert!(!err.message.contains("mechanism"), "{}", err.message);
+            assert!(!err.message.contains("s3cret-hunter2"), "{}", err.message);
+        }
+        // A userinfo password with no password field is the same gap.
+        let mut c = cfg();
+        c.user = String::new();
+        c.password = String::new();
+        c.url = Some("mongodb://:pw@other.host:27018/".into());
+        let err = MongoEngine::client_options(&c).await.expect_err("refused");
+        assert!(
+            err.message.contains("password but no user"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn only_a_userinfo_without_a_user_name_is_dropped_and_only_where_the_driver_splits() {
+        let cases = [
+            ("mongodb://:pw@h:1/db?x=1", "mongodb://h:1/db?x=1", true),
+            (
+                "mongodb+srv://:p%40w@c.example.net/?tls=true",
+                "mongodb+srv://c.example.net/?tls=true",
+                true,
+            ),
+            ("mongodb://@h/", "mongodb://h/", false),
+            ("mongodb://:@h/", "mongodb://h/", false),
+            ("mongodb://u:pw@h/", "mongodb://u:pw@h/", false),
+            ("mongodb://u@h/", "mongodb://u@h/", false),
+            (
+                "mongodb://h/?appName=a@b",
+                "mongodb://h/?appName=a@b",
+                false,
+            ),
+            ("mongodb://h/", "mongodb://h/", false),
+            ("not a uri", "not a uri", false),
+        ];
+        for (input, want, dropped) in cases {
+            let (got, had) = drop_userless_userinfo(input);
+            assert_eq!((got.as_ref(), had), (want, dropped), "{input}");
+        }
     }
 
     #[tokio::test]
@@ -2248,6 +2466,29 @@ mod tests {
     }
 
     /* ─────────────── `mongodb+srv://` — the Atlas path ─────────────────────── */
+
+    /// Only a dotted name on no port or 27017 is probed for a seed list; an IP, `localhost` or
+    /// another port is dialled as typed without any DNS (the local fixture never pays for it).
+    #[tokio::test]
+    async fn only_a_dotted_name_without_a_port_is_probed_as_a_seed_list() {
+        let mut c = cfg();
+        c.port = None;
+        c.host = "cluster0.abcde.example.net".into();
+        assert!(may_be_seed_list(&c));
+        c.port = Some(27017);
+        assert!(
+            may_be_seed_list(&c),
+            "the default port is what the dialog pre-fills"
+        );
+        c.port = Some(27018);
+        assert!(!may_be_seed_list(&c), "another port is a host:port intent");
+        c.port = None;
+        for host in ["127.0.0.1", "::1", "localhost", "mongo"] {
+            c.host = host.into();
+            assert!(!may_be_seed_list(&c), "{host}");
+            assert!(seed_list_options(&c).await.is_none(), "{host}");
+        }
+    }
 
     /// Proves the shape we build, not that an Atlas cluster is reachable: no SRV/TXT lookup,
     /// handshake or auth runs here.
@@ -2648,6 +2889,80 @@ mod tests {
             !unreachable.message.contains("TLS handshake"),
             "{}",
             unreachable.message
+        );
+    }
+
+    /// The driver's shape for an Atlas replica set where DNS failed two members and the third, a
+    /// secondary, answered (hosts are placeholders).
+    const DNS_TWO_OF_THREE: &str = "Server selection timeout: None of the available servers \
+         suitable for criteria ReadPreference(Primary). Topology: { Type: ReplicaSetNoPrimary, Set \
+         Name: atlas-x-shard-0, Servers: [ { Address: c0-shard-00-00.abcde.example.net:27017, Type: \
+         Unknown, Error: Kind: I/O error: failed to lookup address information: nodename nor \
+         servname provided, or not known, labels: {}, source: None, server response: None }, { \
+         Address: c0-shard-00-01.abcde.example.net:27017, Type: Unknown, Error: Kind: I/O error: \
+         failed to lookup address information: nodename nor servname provided, or not known, \
+         labels: {}, source: None, server response: None }, { Address: \
+         c0-shard-00-02.abcde.example.net:27017, Type: RsSecondary, Average RTT: 519.59ms, Max \
+         Wire Version: 21, Replica Set Name: atlas-x-shard-0, Tags: {\"region\": \"US_EAST_1\"} } \
+         ] }";
+
+    #[test]
+    fn a_dns_failure_names_the_hosts_and_the_member_that_answered_instead_of_the_topology() {
+        let servers = seen_servers(DNS_TWO_OF_THREE);
+        assert_eq!(servers.len(), 3);
+        assert_eq!(servers[2].address, "c0-shard-00-02.abcde.example.net:27017");
+        assert_eq!(servers[2].kind, "RsSecondary");
+        assert!(servers[0].dns_failed && servers[1].dns_failed && !servers[2].dns_failed);
+
+        let err = describe_server_selection(DNS_TWO_OF_THREE);
+        assert_eq!(err.code, DbErrorCode::Network);
+        let m = &err.message;
+        assert!(m.starts_with("DNS could not resolve c0-shard-00-00.abcde.example.net:27017, c0-shard-00-01.abcde.example.net:27017 —"), "{m}");
+        assert!(
+            m.contains("Only c0-shard-00-02.abcde.example.net:27017 (secondary) answered"),
+            "{m}"
+        );
+        assert!(m.contains("secondaryPreferred"), "{m}");
+        assert!(
+            !m.contains("No MongoDB server could be reached") && !m.contains("Topology"),
+            "{m}"
+        );
+
+        // A non-primary read preference gets no advice to change it.
+        let nearest =
+            DNS_TWO_OF_THREE.replace("ReadPreference(Primary)", "ReadPreference(Nearest)");
+        let m = describe_server_selection(&nearest).message;
+        assert!(
+            m.ends_with("(secondary) answered.") && !m.contains("secondaryPreferred"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn a_selection_failure_without_a_dns_failure_keeps_its_old_sentence() {
+        let refused = describe_server_selection(REFUSED);
+        assert!(
+            refused
+                .message
+                .starts_with("No MongoDB server could be reached"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(
+            describe_server_selection(HANDSHAKE_EOF).code,
+            DbErrorCode::Tls
+        );
+        // Every member failing DNS: the hosts, and no "Only … answered".
+        let all = DNS_TWO_OF_THREE
+            .split(", { Address: c0-shard-00-02")
+            .next()
+            .unwrap()
+            .to_string()
+            + " ] }";
+        let m = describe_server_selection(&all).message;
+        assert!(
+            m.starts_with("DNS could not resolve") && !m.contains("answered"),
+            "{m}"
         );
     }
 

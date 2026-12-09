@@ -15,6 +15,7 @@ import {
   PASSWORD_MOVED_NOTICE,
   URL_DERIVED_NOTE,
   URL_LITERAL_PASSWORD_NOTICE,
+  URL_MODE_SWITCH_NOTICE,
   URL_OVERRIDE_NOTE,
   URL_REQUIRED_ERROR,
   advancedIsDirty,
@@ -65,6 +66,7 @@ import {
   validateDraft,
   wholeNumber,
   type DbDraft,
+  type FieldRow,
 } from "./engineFields";
 import type { DbTestResult, EngineSpec, ParsedUrl } from "./types";
 
@@ -202,14 +204,44 @@ describe("engineFieldRows", () => {
     expect(rows.filter((r) => r.disabled).map((r) => r.key)).toEqual(["port"]);
   });
 
-  it("makes every control but Name inert in URL-only mode", () => {
-    // The fields are read-only echoes. A field that silently stops mattering is the trap;
-    // an inert one that says the URL governs is the fix. Name is ours, not the URL's.
+  it("makes every control but Name and User inert in URL-only mode", () => {
+    // The fields are read-only echoes, except User: Rust fills a user the string does not name
+    // from it. Name is ours, not the URL's.
     const rows = engineFieldRows(
       POSTGRES_ENGINE,
       draftFor(POSTGRES_ENGINE, { url: "postgresql://ro@h/db" }),
     );
-    expect(rows.filter((r) => !r.disabled).map((r) => r.key)).toEqual(["name"]);
+    expect(rows.filter((r) => !r.disabled).map((r) => r.key)).toEqual(["name", "user"]);
+  });
+
+  it("🔴 keeps User editable in URL-only mode on every engine that has one", () => {
+    // An Atlas string with no user could take a password but not the user MongoDB needs to sign
+    // in with. Postgres/MySQL, MongoDB, Redis and ClickHouse all fill the user from this field.
+    const enabled = (spec: EngineSpec, url: string) =>
+      engineFieldRows(spec, draftFor(spec, { url }))
+        .filter((r) => !r.disabled)
+        .map((r) => r.key);
+    expect(enabled(POSTGRES_ENGINE, "postgresql://h/db")).toEqual(["name", "user"]);
+    expect(enabled(MONGODB_ENGINE, "mongodb+srv://cluster.example.mongodb.net/?tls=true")).toEqual(
+      ["name", "user"],
+    );
+    expect(enabled(AWKWARD_ENGINE, "clickhouse://h:8123/")).toEqual(["name", "user"]);
+    // No user field at all where the descriptor has none, so nothing to keep editable.
+    expect(enabled(REDIS_ENGINE, "redis://h:6379/0")).toEqual(["name"]);
+  });
+
+  it("lets a user typed in URL-only mode reach the saved record", () => {
+    const atlas = "mongodb+srv://cluster.example.mongodb.net/?tls=true";
+    const draft = draftFor(MONGODB_ENGINE, { url: atlas, srv: true, user: "" });
+    const user = engineFieldRows(MONGODB_ENGINE, draft).find((r) => r.key === "user");
+    expect(user?.disabled).toBe(false);
+    const typed = setRowValue(draft, user as FieldRow, "catalog_ro");
+    expect(toRecord(MONGODB_ENGINE, typed)).toMatchObject({
+      user: "catalog_ro",
+      url: atlas,
+      srv: true,
+      port: null,
+    });
   });
 
   /* ── progressive disclosure: which rows are basic, which advanced ── */
@@ -374,13 +406,15 @@ describe("urlHint / connectModeNote / srvPortHint / portTip", () => {
       "`mongodb+srv://` resolves the hosts, the port and the replica set from DNS, so no port " +
         "is sent. This is how MongoDB Atlas is reached.",
     );
-    // Spelled out, not read from the constant, so a wrong sentence fails. The Password field still
-    // matters in URL mode: the parser strips a pasted credential.
+    // Spelled out, not read from the constant, so a wrong sentence fails. User and Password still
+    // matter in URL mode: Rust fills a user or password the string does not carry from them.
     expect(connectModeNote(POSTGRES_ENGINE, "url")).toBe(
-      "The connection string decides the host, port, database and user — the fields below are " +
-        "kept for reference. The Password field is still used: it fills the gap when the " +
-        "string carries no credential of its own.",
+      "The connection string decides the host, port and database. The User and Password fields " +
+        "are still used: User when the string names no user, Password when it carries no " +
+        "password of its own. The other fields below are kept for reference.",
     );
+    // The retired claim that the string decides the user, which locked the User box.
+    expect(connectModeNote(POSTGRES_ENGINE, "url")).not.toContain("database and user");
     // And the retracted claim is gone, in those words and in substance.
     expect(connectModeNote(POSTGRES_ENGINE, "url")).not.toContain("are not used");
     expect(connectModeNote(POSTGRES_ENGINE, "fields")).toBeNull();
@@ -1245,6 +1279,53 @@ describe("applyParsedUrl", () => {
       POSTGRES_ENGINE,
     );
     expect(report.notices).toEqual(["Set host from that URL."]);
+  });
+
+  it("🔴 says so when the import moves the dialog from the fields into URL only", () => {
+    // Pasting into Host and port lands in URL only, which locks most fields. Spelled out, not
+    // read from the constant, so a wrong sentence fails.
+    const report = applyParsedUrl(
+      draftFor(POSTGRES_ENGINE),
+      parsed({ host: "h", url: "postgresql://h/db" }),
+      POSTGRES_ENGINE,
+    );
+    expect(connectMode(POSTGRES_ENGINE, report.draft)).toBe("url");
+    expect(report.notices).toEqual([
+      "Set host from that URL.",
+      "Connection type is now URL only, so this string is what connects. The User and " +
+        "Password fields still apply where the string has no user or password of its own. To " +
+        "connect with the fields instead, pick another Connection type.",
+    ]);
+    expect(URL_MODE_SWITCH_NOTICE).toBe(report.notices[1]);
+  });
+
+  it("says it on a switch from the DNS seed list too, and the user stays fillable", () => {
+    const atlas = "mongodb+srv://cluster.example.mongodb.net/?tls=true";
+    const report = applyParsedUrl(
+      draftFor(MONGODB_ENGINE, { srv: true }),
+      parsed({ engine: "mongodb", host: "cluster.example.mongodb.net", url: atlas }),
+      MONGODB_ENGINE,
+    );
+    expect(report.notices).toContain(URL_MODE_SWITCH_NOTICE);
+    // The string names no user, so the draft's stays empty and the User row stays editable.
+    expect(report.draft.user).toBe("");
+    const user = engineFieldRows(MONGODB_ENGINE, report.draft).find((r) => r.key === "user");
+    expect(user?.disabled).toBe(false);
+    const typed = setRowValue(report.draft, user as FieldRow, "catalog_ro");
+    expect(toRecord(MONGODB_ENGINE, typed)).toMatchObject({ user: "catalog_ro", url: atlas });
+  });
+
+  it("does not repeat it when the dialog was already in URL only, or never got there", () => {
+    const already = applyParsedUrl(
+      draftFor(POSTGRES_ENGINE, { url: "postgresql://old/db" }),
+      parsed({ host: "h", url: "postgresql://h/db" }),
+      POSTGRES_ENGINE,
+    );
+    expect(already.notices).not.toContain(URL_MODE_SWITCH_NOTICE);
+    // An empty rendered string stores no override, so the mode did not change.
+    const stayed = applyParsedUrl(draftFor(POSTGRES_ENGINE), parsed({ host: "h" }), POSTGRES_ENGINE);
+    expect(connectMode(POSTGRES_ENGINE, stayed.draft)).toBe("fields");
+    expect(stayed.notices).not.toContain(URL_MODE_SWITCH_NOTICE);
   });
 });
 

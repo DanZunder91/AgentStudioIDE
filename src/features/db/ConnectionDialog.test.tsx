@@ -19,6 +19,7 @@ import {
   SECRET_MASK,
   URL_COPIED_NOTICE,
   URL_LITERAL_PASSWORD_NOTICE,
+  URL_MODE_SWITCH_NOTICE,
   URL_OVERRIDE_NOTE,
   URL_REQUIRED_ERROR,
 } from "./engineFields";
@@ -719,6 +720,45 @@ describe("importing a connection string", () => {
     expect(screen.queryByTestId("db-url-literal")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Host")).toHaveValue("typed.host");
     expect(notices()).toContain(PASSWORD_MOVED_NOTICE);
+    // Typing the string had already moved the select to URL only, so the import switched nothing.
+    expect(notices()).not.toContain(URL_MODE_SWITCH_NOTICE);
+  });
+
+  it("🔴 an Atlas string with no user: paste it, then type User and Password, and both are used", async () => {
+    // Pasting into Host and port lands in URL only. The string names no user, and MongoDB cannot
+    // sign in with a password alone, so the User box must take typing after the import.
+    const atlas = "mongodb+srv://cluster.example.mongodb.net/?tls=true";
+    h.onParseUrl.mockResolvedValue(
+      emptyParsed({ engine: "mongodb", host: "cluster.example.mongodb.net", url: atlas }),
+    );
+    await open({ initial: { name: "Atlas", engine: "mongodb" } });
+    expect(screen.getByTestId("db-mode")).toHaveValue("fields");
+    pasteUrl(atlas);
+
+    await waitFor(() => expect(urlBox()).toHaveValue(atlas));
+    expect(screen.getByTestId("db-mode")).toHaveValue("url");
+    expect(notices()).toContain(
+      "Connection type is now URL only, so this string is what connects. The User and " +
+        "Password fields still apply where the string has no user or password of its own. To " +
+        "connect with the fields instead, pick another Connection type.",
+    );
+    expect(screen.getByLabelText("Host")).toBeDisabled();
+    const userBox = screen.getByLabelText("User");
+    expect(userBox).toBeEnabled();
+    // A real keystroke stream: user-event refuses to type into a disabled box.
+    await userEvent.setup().type(userBox, "catalog_ro");
+    expect(userBox).toHaveValue("catalog_ro");
+    fireEvent.change(screen.getByTestId("db-password"), { target: { value: "s3cret" } });
+
+    fireEvent.click(screen.getByTestId("db-test"));
+    await waitFor(() => expect(h.onTest).toHaveBeenCalled());
+    expect(h.onTest.mock.calls[0]).toMatchObject([{ user: "catalog_ro", url: atlas }, "s3cret"]);
+
+    fireEvent.click(screen.getByTestId("db-save"));
+    await waitFor(() => expect(h.onSave).toHaveBeenCalled());
+    const [record, password] = h.onSave.mock.calls[0] as [DbConnectionDraft, string];
+    expect(record).toMatchObject({ user: "catalog_ro", url: atlas, srv: true, port: null });
+    expect(password).toBe("s3cret");
   });
 
   it("disables Import when there is no string to import", async () => {
@@ -794,15 +834,18 @@ describe("Connection type", () => {
     // PASSWORD_MOVED_NOTICE a few centimetres below it, which is how a URL-only connection got
     // saved with no credential at all. Asserted as a literal, not against the constant.
     expect(screen.getByTestId("db-mode-note")).toHaveTextContent(
-      "The connection string decides the host, port, database and user — the fields below are " +
-        "kept for reference. The Password field is still used: it fills the gap when the " +
-        "string carries no credential of its own.",
+      "The connection string decides the host, port and database. The User and Password fields " +
+        "are still used: User when the string names no user, Password when it carries no " +
+        "password of its own. The other fields below are kept for reference.",
     );
     expect(screen.getByTestId("db-mode-note")).not.toHaveTextContent("are not used");
-    // Inert, not gone: the values still show, and Name stays ours.
+    // Inert, not gone: the values still show, and Name stays ours. User stays editable, because
+    // Rust takes it when the string names no user.
     expect(screen.getByLabelText("Host")).toBeDisabled();
     expect(screen.getByLabelText("Host")).toHaveValue("db.internal");
+    expect(screen.getByLabelText("Database")).toBeDisabled();
     expect(screen.getByLabelText("Name")).toBeEnabled();
+    expect(screen.getByLabelText("User")).toBeEnabled();
     // The guardrails are never governed by the URL.
     expect(screen.getByLabelText("Read-only")).toBeEnabled();
     expect(screen.getByLabelText("Row limit")).toBeEnabled();

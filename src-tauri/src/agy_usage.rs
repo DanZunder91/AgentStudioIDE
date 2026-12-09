@@ -58,7 +58,8 @@ fn update_due(last: &AtomicI64, now: i64) -> bool {
     if prev != 0 && now - prev < UPDATE_EVERY_MS {
         return false;
     }
-    last.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    last.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
 }
 
 /// `agy update` with no console window, output discarded: it keeps agy current without the

@@ -170,12 +170,18 @@ export function urlHint(mode: DbConnectMode): string {
   return mode === "url" ? URL_OVERRIDE_NOTE : URL_DERIVED_NOTE;
 }
 
-/** Must name the password as NOT governed by the string: a pasted credential is stripped, and a
- * note implying no field matters led to saving a connection with no credential. */
+/** Must name User and Password as NOT governed by the string: Rust fills both gaps from them, and
+ * a note implying no field matters led to saving a connection with no credential. */
 export const URL_MODE_NOTE =
-  "The connection string decides the host, port, database and user — the fields below are " +
-  "kept for reference. The Password field is still used: it fills the gap when the string " +
-  "carries no credential of its own.";
+  "The connection string decides the host, port and database. The User and Password fields " +
+  "are still used: User when the string names no user, Password when it carries no password " +
+  "of its own. The other fields below are kept for reference.";
+
+/** Said when an import moves the dialog INTO URL only, so the fields locking has a reason. */
+export const URL_MODE_SWITCH_NOTICE =
+  "Connection type is now URL only, so this string is what connects. The User and Password " +
+  "fields still apply where the string has no user or password of its own. To connect with " +
+  "the fields instead, pick another Connection type.";
 
 /** Said under the connection-type select when the mode changes what the other controls mean. */
 export function connectModeNote(spec: EngineSpec, mode: DbConnectMode): string | null {
@@ -205,7 +211,7 @@ export function portTip(spec: EngineSpec): string {
 
 /** Common fields, then the descriptor's extras in declared order; the shape comes from the
  * descriptor (database label, user, SSL modes, placeholder port, groups). In `url` mode all but
- * Name are inert; in `srv` mode the port is inert and says why. */
+ * Name and User are inert; in `srv` mode the port is inert and says why. */
 export function engineFieldRows(spec: EngineSpec, draft: DbDraft): FieldRow[] {
   const mode = connectMode(spec, draft);
   const inert = mode === "url";
@@ -286,7 +292,10 @@ export function engineFieldRows(spec: EngineSpec, draft: DbDraft): FieldRow[] {
       required: false,
       hint: null,
       tip: null,
-      disabled: inert,
+      // Never inert: with a URL, Rust still takes the user from this field when the string names
+      // none (sqlx and Mongo `fill_credential_gaps`, Redis `info_with_field_gaps_filled`,
+      // ClickHouse's headers), so a user-less Atlas string must be completable here.
+      disabled: false,
       value: draft.user,
     });
   }
@@ -790,9 +799,9 @@ export function driverPasswordParamCaveat(param: string): string | null {
   );
 }
 
-/** Folds a `ParsedUrl` into the draft and reports every change. An SSL mode the engine doesn't
- * offer is reported, not applied; unconsumed params become declared options or pass-through, never
- * dropped. `srv` is read off the scheme prefix. */
+/** Folds a `ParsedUrl` into the draft and reports every change, a switch into URL only included. An
+ * SSL mode the engine doesn't offer is reported, not applied; unconsumed params become declared
+ * options or pass-through, never dropped. `srv` is read off the scheme prefix. */
 export function applyParsedUrl(draft: DbDraft, parsed: ParsedUrl, spec: EngineSpec): ImportReport {
   const declared = new Set(spec.extraFields.map((f) => f.key));
   const next: DbDraft = { ...draft, options: { ...draft.options } };
@@ -852,6 +861,11 @@ export function applyParsedUrl(draft: DbDraft, parsed: ParsedUrl, spec: EngineSp
   }
 
   if (set.length > 0) notices.push(`Set ${set.join(", ")} from that URL.`);
+  // The jump stays: the pasted string keeps what the fields cannot (Mongo's pass-through
+  // parameters), so the user is told what it means instead.
+  if (connectMode(spec, draft) !== "url" && connectMode(spec, next) === "url") {
+    notices.push(URL_MODE_SWITCH_NOTICE);
+  }
   if (srvNotice !== null) notices.push(srvNotice);
   if (parsed.hadPassword) notices.push(PASSWORD_MOVED_NOTICE);
   if (parsed.passwordParam !== null) {
