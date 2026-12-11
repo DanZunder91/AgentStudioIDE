@@ -14,6 +14,7 @@ import { onScreen } from "./paint";
 import { BUTTON_UP, BUTTON_X, CAN, drawWalker, drinkColor, FLASH, TRAY, walkerBox } from "./streetLife";
 import { drawVending, vendingVariant } from "./tokyoProps";
 import { CANOPIES, RIM } from "./umbrella";
+import { perfBound } from "../../../test/perfBound";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -182,7 +183,7 @@ describe("the street's frame cost (the reference city)", () => {
         const ms = runs[3];
         const where = steps > 0 ? `zoom ${cam.zoom} on the HQ` : `Fit 1280×800@${dpr} (zoom ${cam.zoom})`;
         results.push(`${name} ${where}: ${ms.toFixed(3)} ms, ${street.walkers().length} walking, ${drawn} on screen`);
-        expect(ms).toBeLessThan(1);
+        expect(ms).toBeLessThan(perfBound(1));
       }
     console.log(`[street life frame cost]\n${results.join("\n")}`);
   });

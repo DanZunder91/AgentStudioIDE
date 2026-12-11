@@ -30,6 +30,10 @@ export default defineConfig({
 
     setupFiles: ["./src/test/setup.browser.ts"],
     globals: true,
+    // GitHub's 2-core runners render without a GPU: more time per test, and `ci` widens the
+    // frame-cost bounds (`src/test/perfBound.ts`). Locally both stay as they were.
+    testTimeout: process.env.CI ? 60_000 : 15_000,
+    provide: { ci: Boolean(process.env.CI) },
 
     browser: {
       enabled: true,
