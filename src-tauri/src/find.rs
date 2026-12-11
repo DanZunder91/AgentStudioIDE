@@ -577,7 +577,6 @@ mod tests {
     // These pin the kill half; the no-freeze half is `find_in_files`'s async signature.
 
     use std::sync::atomic::Ordering;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     /// A full walk must take clearly longer than a cancel needs to land; the floor
@@ -657,29 +656,11 @@ mod tests {
              raise SLOW_TREE_FILES"
         );
 
-        // The CEILING, best of three: tests running alongside only ever add time, so one try
-        // under it proves the cancel cut the walk short; a cancel that waits for the end misses all.
-        let mut tries = Vec::new();
-        for _ in 0..3 {
-            let flag = Arc::new(AtomicBool::new(false));
-            let walk_flag = Arc::clone(&flag);
-            let root = t.root.clone();
-            let walk_roots = roots.clone();
-            let started = Instant::now();
-            let walker = std::thread::spawn(move || {
-                search_cancellable(&root, "needle", &opts(), &walk_roots, Some(&walk_flag))
-            });
-            // Cancel a tenth into the MEASURED walk: a fixed delay flakes on a faster machine.
-            std::thread::sleep((uncancelled / 10).max(Duration::from_millis(1)));
-            flag.store(true, Ordering::Relaxed);
-            let err = walker.join().expect("walk thread").unwrap_err();
-            tries.push(started.elapsed());
-            assert_eq!(err, CANCELLED);
-            if tries.iter().any(|&c| c * 2 < uncancelled) {
-                return;
-            }
-        }
-        panic!("a cancel must cut the walk short: stopped in {tries:?}, a full walk is {uncancelled:?}");
+        // The CEILING: raised a tenth in, the cancel stops the walk well before its end.
+        let root = t.root.clone();
+        crate::find_cancel::assert_cancel_cuts_walk_short(uncancelled, move |flag| {
+            search_cancellable(&root, "needle", &opts(), &roots, Some(flag))
+        });
     }
 
     /// The per-matched-line poll, which is what stops a cancel appearing to hang on one
