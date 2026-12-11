@@ -180,10 +180,18 @@ mod tests {
         );
         let inner = t.0.join("repos").join("herald");
         let mut files: Vec<String> = walk_files(&inner, None)
-            .map(|p| p.strip_prefix(&inner).unwrap().to_string_lossy().replace('\\', "/"))
+            .map(|p| {
+                p.strip_prefix(&inner)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
             .collect();
         files.sort();
-        assert_eq!(files, vec![".gitignore".to_string(), "src/retry.ts".to_string()]);
+        assert_eq!(
+            files,
+            vec![".gitignore".to_string(), "src/retry.ts".to_string()]
+        );
     }
 
     /// A root-level dotfile is listed whatever `hidden` is; only descending into a dot-directory
