@@ -1,5 +1,5 @@
-/** build.yml facts that keep release builds from filling Actions artifact storage and keep
- * unsigned ("damaged") macOS bundles unpublished. Read as text (no YAML parser); literal values. */
+/** Workflow facts: build.yml keeps release builds from filling artifact storage and unsigned macOS
+ * bundles unpublished; ci.yml runs on pull requests, e2e.yml stays manual. Read as text. */
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -63,5 +63,34 @@ describe("build.yml — the macOS app opens", () => {
     const res = spawnSync("bash", ["-n", path.join(here, script)], { encoding: "utf8" });
     expect(res.stderr).toBe("");
     expect(res.status).toBe(0);
+  });
+});
+
+/** The `on:` block of a workflow: from `on:` up to the next top-level key. */
+function triggers(file) {
+  const text = readFileSync(path.join(here, "../.github/workflows", file), "utf8");
+  const start = text.indexOf("\non:\n");
+  if (start < 0) throw new Error(`no on: block in ${file}`);
+  const next = text.slice(start + 1).search(/\n[a-z][\w-]*:/);
+  return text.slice(start + 1, next < 0 ? undefined : start + 1 + next);
+}
+
+describe("workflow triggers", () => {
+  it("ci.yml runs on every pull request to main (doc-only skipped) and by hand", () => {
+    const on = triggers("ci.yml");
+    expect(on).toContain("  pull_request:\n    branches: [main]\n");
+    expect(on).toContain('      - "docs/**"\n');
+    expect(on).toContain("  workflow_dispatch:\n");
+    // A pull_request_target run would hand a fork's code the repo's secrets.
+    expect(on).not.toContain("pull_request_target");
+  });
+
+  it("ci.yml is read-only: a pull request's code gets no write token", () => {
+    const text = readFileSync(path.join(here, "../.github/workflows/ci.yml"), "utf8");
+    expect(text).toContain("\npermissions:\n  contents: read\n");
+  });
+
+  it("e2e.yml stays manual: the real-app E2E runs in local verify", () => {
+    expect(triggers("e2e.yml").trim()).toBe("on:\n  workflow_dispatch:");
   });
 });
