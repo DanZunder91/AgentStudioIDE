@@ -858,6 +858,11 @@ async fn restart_in_the_ide_stops_the_process_and_reruns_it_in_a_terminal_with_i
 #[cfg(target_os = "macos")]
 #[test]
 fn restart_is_refused_when_the_os_hides_the_environment() {
+    // The OS hides the env only under SIP; GitHub's macOS runners turn it off. Said out loud.
+    if sip_is_off() {
+        eprintln!("SKIPPED: System Integrity Protection is off here, so no environment is hidden");
+        return;
+    }
     let dir = temp_dir("hidden-env");
     let child = Command::new("/bin/sh")
         .args(["-c", "while :; do sleep 0.1; done"])
@@ -888,6 +893,15 @@ fn restart_is_refused_when_the_os_hides_the_environment() {
     let err = procs.prepare_restart(child.pid()).unwrap_err();
     assert!(err.contains("cannot be read"), "{err}");
     child.kill();
+}
+
+/// `csrutil status` says "status: disabled." (a custom config still says "status: enabled").
+#[cfg(target_os = "macos")]
+fn sip_is_off() -> bool {
+    Command::new("csrutil")
+        .arg("status")
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("status: disabled"))
 }
 
 #[cfg(target_os = "macos")]

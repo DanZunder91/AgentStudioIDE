@@ -13,6 +13,9 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // GitHub's 2-core runners take 6–8 s on the village renderer's exhaustive sweeps; the 5 s
+    // default stays locally, so a test that slows down is still noticed where it is written.
+    testTimeout: process.env.CI ? 30_000 : 5_000,
 
     // Frontend tests plus the Node gate scripts' tests, which must run under `npm test`. Scripts
     // stay out of `coverage.include`: their shell-out runners are not unit-testable and would force
