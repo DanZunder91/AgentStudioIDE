@@ -25,6 +25,11 @@ export function modChord(keys: string): string {
   return isMac() ? `⌘${keys}` : `Ctrl+${keys}`;
 }
 
+/** `⇧⌘F` on macOS (menu order: Shift before Command), `Ctrl+Shift+F` elsewhere. */
+export function shiftChord(key: string): string {
+  return isMac() ? `⇧⌘${key}` : `Ctrl+Shift+${key}`;
+}
+
 export interface Shortcut {
   /** Display chips (already platform-resolved), e.g. ["⌘", "S"] or ["Shift", "F12"]. */
   keys: string[];

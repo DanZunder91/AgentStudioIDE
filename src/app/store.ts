@@ -931,12 +931,31 @@ export interface LspActions {
 
 /* ──────────────────────────────── UI slice ──────────────────────────────── */
 
+/** The find overlays' scope tab: a whole module (an open root), or any directory by path. */
+export type FindScopeMode = "module" | "directory";
+
+export const FIND_RECENT_DIRS_MAX = 8;
+
+/** `path` first, an earlier copy dropped, capped at `FIND_RECENT_DIRS_MAX`; blank is a no-op. */
+export function pushRecentDir(recents: readonly string[], path: string): string[] {
+  const p = path.trim();
+  if (p === "") return [...recents];
+  return [p, ...recents.filter((r) => r !== p)].slice(0, FIND_RECENT_DIRS_MAX);
+}
+
 /** Transient, view-only chrome state (no persistence, no IPC). */
 export interface UiState {
   /** Whether the keyboard-shortcuts reference overlay is open. */
   shortcutsOpen: boolean;
   /** Find-in-Files overlay open; shared by Cmd/Ctrl+Shift+F and the rail's Find action. */
   findInFilesOpen: boolean;
+  /** Both find overlays' scope tab: a whole module, or the Directory tab's path. Kept between
+   * opens and shared, so ⇧⌘F and ⇧⌘O search the same place. */
+  findScopeMode: FindScopeMode;
+  /** The Directory tab's path as typed (absolute, or `~/…`); null until first seeded. */
+  findDirectory: string | null;
+  /** Directories searched lately, newest first, at most `FIND_RECENT_DIRS_MAX`. */
+  findRecentDirs: string[];
   /** The right rail's persistent panel; Find is an overlay (`findInFilesOpen`), not a panel. */
   rightRailTab: RightRailTab;
   /** Whether the left rail (AGENTS) is collapsed (VS-Code-style panel toggle). */
@@ -981,6 +1000,12 @@ export interface UiActions {
   toggleFindInFiles(): void;
   /** Open/close the Find-in-Files overlay explicitly (Esc / the ✕ / a result click close it). */
   setFindInFilesOpen(open: boolean): void;
+  /** Switch both find overlays between the Module and Directory tabs. */
+  setFindScopeMode(mode: FindScopeMode): void;
+  /** Set the Directory tab's path (typed, seeded from a module, or picked). */
+  setFindDirectory(path: string | null): void;
+  /** Put a directory at the front of the recents (deduped, capped). Blank is ignored. */
+  rememberFindDir(path: string): void;
   /** Switch the right rail's persistent panel (Files / Vault / History). */
   setRightRailTab(tab: RightRailTab): void;
   /** Toggle the left rail (AGENTS) collapsed/expanded — the titlebar panel button. */
@@ -2854,6 +2879,9 @@ function initialUiState(): UiState {
   return {
     shortcutsOpen: false,
     findInFilesOpen: false,
+    findScopeMode: "module",
+    findDirectory: null,
+    findRecentDirs: [],
     rightRailTab: "files",
     leftRailCollapsed: false,
     rightRailCollapsed: false,
@@ -3070,6 +3098,18 @@ export const useAppStore = create<AppStore>()(
         setFindInFilesOpen: (open) =>
           set((s) => {
             s.findInFilesOpen = open;
+          }),
+        setFindScopeMode: (mode) =>
+          set((s) => {
+            s.findScopeMode = mode;
+          }),
+        setFindDirectory: (path) =>
+          set((s) => {
+            s.findDirectory = path;
+          }),
+        rememberFindDir: (path) =>
+          set((s) => {
+            s.findRecentDirs = pushRecentDir(s.findRecentDirs, path);
           }),
         setRightRailTab: (tab) =>
           set((s) => {

@@ -1,7 +1,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { isMac, isWindows, modChord, modKey, shortcutGroups } from "./shortcuts";
+import { isMac, isWindows, modChord, modKey, shiftChord, shortcutGroups } from "./shortcuts";
 
 /** Override a read-only navigator field for one assertion, restoring after. */
 function withNavigator(fields: Partial<Record<"userAgent" | "platform", string>>, run: () => void) {
@@ -84,6 +84,24 @@ describe("modChord", () => {
     });
     withNavigator({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }, () => {
       expect(modChord("Shift+F")).toBe("Ctrl+Shift+F");
+    });
+  });
+});
+
+describe("shiftChord", () => {
+  it("is ⇧⌘F on macOS — Shift first, the order macOS menus print", () => {
+    withNavigator({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel" }, () => {
+      expect(shiftChord("F")).toBe("⇧⌘F");
+      expect(shiftChord("O")).toBe("⇧⌘O");
+    });
+  });
+
+  it("is Ctrl+Shift+F on Windows and Linux", () => {
+    withNavigator({ userAgent: "Mozilla/5.0 (Windows NT 10.0)", platform: "Win32" }, () => {
+      expect(shiftChord("F")).toBe("Ctrl+Shift+F");
+    });
+    withNavigator({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }, () => {
+      expect(shiftChord("O")).toBe("Ctrl+Shift+O");
     });
   });
 });

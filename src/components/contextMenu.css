@@ -4,7 +4,7 @@
   position: fixed;
   z-index: 1000;
   min-width: 168px;
-  max-width: 260px;
+  max-width: 320px;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -73,9 +73,21 @@
 
 /* A parent row pushes its chevron to the trailing edge; the gap keeps the label
    from ever touching it on a narrow menu. */
-.context-menu__item.has-submenu {
+.context-menu__item.has-submenu,
+.context-menu__item.has-shortcut {
   justify-content: space-between;
   gap: 14px;
+}
+
+/* Key hint on a leaf row: dim at rest, the row's own colour once highlighted (also on a danger fill). */
+.context-menu__shortcut {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.context-menu__item.has-shortcut:hover:not(:disabled) .context-menu__shortcut,
+.context-menu__item.has-shortcut:focus-visible .context-menu__shortcut {
+  color: inherit;
 }
 
 .context-menu__chevron {

@@ -13,8 +13,8 @@ const findIpc = vi.hoisted(() => ({
 }));
 vi.mock("./findIpc", () => findIpc);
 
-// Only `readDir` is mocked (for the Folder dropdown); `readFile`/`writeFile` stay real. Default:
-// no subdirs.
+// Only `readDir` is mocked (the Directory field's path check); `readFile`/`writeFile` stay real.
+// Default: every path is a folder.
 const workspaceIpc = vi.hoisted(() => ({ readDir: vi.fn() }));
 vi.mock("../workspace/workspaceIpc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../workspace/workspaceIpc")>()),
@@ -435,9 +435,6 @@ describe("FindInFiles — search", () => {
 describe("FindInFiles — scope selector", () => {
   const OPTS = { regex: false, caseSensitive: false, wholeWord: false, glob: "" };
 
-  /** Flush the scope selector's `read_dir` microtask so its Folder options load. */
-  const loadSubdirs = () => act(async () => {});
-
   it("defaults the scope to the workspace root and offers it in the Workspace dropdown", async () => {
     setRoot("/w");
     findIpc.findInFiles.mockResolvedValue(result([]));
@@ -447,28 +444,58 @@ describe("FindInFiles — scope selector", () => {
 
     // The primary root is present (labeled by its basename) — critical so search
     // works even with no agents/browse roots open.
-    expect(screen.getByLabelText("Search workspace")).toHaveValue("/w");
-    expect(within(screen.getByLabelText("Search workspace")).getByText("w")).toBeInTheDocument();
+    expect(screen.getByLabelText("Module")).toHaveValue("/w");
+    expect(within(screen.getByLabelText("Module")).getByText("w")).toBeInTheDocument();
 
     typeQuery("todo");
     await runSearch();
     expect(findIpc.findInFiles).toHaveBeenLastCalledWith("/w", "todo", OPTS, expect.any(String));
   });
 
-  it("scopes the search to a subfolder when the Folder dropdown changes", async () => {
+  it("searches only the typed folder on the Directory tab, and keeps that tab for the next open", async () => {
     setRoot("/w");
-    workspaceIpc.readDir.mockResolvedValue([{ name: "src", path: "/w/src", isDir: true }]);
     findIpc.findInFiles.mockResolvedValue(result([]));
 
     render(<FindInFiles />);
     openPanel();
-    await loadSubdirs(); // "src" joins the Folder dropdown
-
-    fireEvent.change(screen.getByLabelText("Search folder"), { target: { value: "src" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Directory" }));
+    expect(screen.getByLabelText("Directory")).toHaveValue("/w");
+    fireEvent.change(screen.getByLabelText("Directory"), { target: { value: "/w/repos/api" } });
     typeQuery("todo");
     await runSearch();
 
-    expect(findIpc.findInFiles).toHaveBeenLastCalledWith("/w/src", "todo", OPTS, expect.any(String));
+    expect(workspaceIpc.readDir).toHaveBeenCalledWith("/w/repos/api");
+    expect(findIpc.findInFiles).toHaveBeenLastCalledWith("/w/repos/api", "todo", OPTS, expect.any(String));
+
+    press({ key: "Escape" });
+    openPanel();
+    expect(screen.getByRole("radio", { name: "Directory" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Directory")).toHaveValue("/w/repos/api");
+  });
+
+  it("a folder that is not there is flagged and not searched", async () => {
+    setRoot("/w");
+    findIpc.findInFiles.mockResolvedValue(result([]));
+    render(<FindInFiles />);
+    openPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "Directory" }));
+    typeQuery("todo");
+    await runSearch();
+    findIpc.findInFiles.mockClear();
+
+    workspaceIpc.readDir.mockRejectedValue("path does not exist");
+    fireEvent.change(screen.getByLabelText("Directory"), { target: { value: "/w/nope" } });
+    await runSearch();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No such folder.");
+    expect(findIpc.findInFiles).not.toHaveBeenCalledWith("/w/nope", expect.anything(), expect.anything(), expect.anything());
+  });
+
+  it("an empty Directory field with nothing open asks for a path", () => {
+    render(<FindInFiles />);
+    openPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "Directory" }));
+    expect(screen.getByText("Type a folder path to search in.")).toBeInTheDocument();
   });
 
   it("scopes the search to a chosen workspace when the Workspace dropdown changes", async () => {
@@ -484,7 +511,7 @@ describe("FindInFiles — scope selector", () => {
     render(<FindInFiles />);
     openPanel();
 
-    fireEvent.change(screen.getByLabelText("Search workspace"), { target: { value: "/w2" } });
+    fireEvent.change(screen.getByLabelText("Module"), { target: { value: "/w2" } });
     typeQuery("todo");
     await runSearch();
 
@@ -494,7 +521,7 @@ describe("FindInFiles — scope selector", () => {
 
 /** Fan-out over two roots: one search per root, merged, repo-labelled, and each hit opens in its
  * own repo. */
-describe("FindInFiles — All workspaces (fan-out)", () => {
+describe("FindInFiles — All modules (fan-out)", () => {
   const OPTS = { regex: false, caseSensitive: false, wholeWord: false, glob: "" };
 
   const seedTwoRoots = () => {
@@ -506,7 +533,7 @@ describe("FindInFiles — All workspaces (fan-out)", () => {
     });
   };
   const selectAll = () =>
-    fireEvent.change(screen.getByLabelText("Search workspace"), { target: { value: ALL_WORKSPACES } });
+    fireEvent.change(screen.getByLabelText("Module"), { target: { value: ALL_WORKSPACES } });
   // Distinct hits per root, so the merge and per-repo abs paths are observable.
   const perRoot = () =>
     findIpc.findInFiles.mockImplementation((root: string) =>
@@ -682,7 +709,7 @@ describe("FindInFiles — cancelling a slow search", () => {
 
     render(<FindInFiles />);
     openPanel();
-    fireEvent.change(screen.getByLabelText("Search workspace"), {
+    fireEvent.change(screen.getByLabelText("Module"), {
       target: { value: ALL_WORKSPACES },
     });
     typeQuery("x");
@@ -805,7 +832,7 @@ describe("FindInFiles — cancelling a slow search", () => {
  * gazelle. */
 describe("FindInFiles — scope follows the focused tab", () => {
   const OPTS = { regex: false, caseSensitive: false, wholeWord: false, glob: "" };
-  const workspaceSelect = () => screen.getByLabelText("Search workspace");
+  const workspaceSelect = () => screen.getByLabelText("Module");
 
   const seedRoots = () => {
     setRoot("/w/alpha");

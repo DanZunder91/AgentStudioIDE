@@ -34,7 +34,7 @@ function isCancelled(err: unknown): boolean {
 }
 
 /** One debounced search run. `cancelled` lets the Stop button neuter its reply; `ids` holds one
- * search id per root, since "All workspaces" fans out and every leg must be stopped. */
+ * search id per root, since "All modules" fans out and every leg must be stopped. */
 interface SearchRun {
   cancelled: boolean;
   ids: readonly string[];
@@ -156,7 +156,8 @@ export function FindInFiles(): React.JSX.Element {
   const runRef = useRef<SearchRun>(idleRun());
 
   // `scopeRoots`: the roots the search fans out over. `open` re-arms the context default per open.
-  const { effectiveScope, scopeRoots, setScope } = useScope(open);
+  const scope = useScope(open);
+  const { scopeRoots } = scope;
 
   /** Stop the owning run (Rust abandons the walk, its reply is neutered); show "stopped" at once,
    * never "No matches": a stopped search made no claim. */
@@ -338,11 +339,11 @@ export function FindInFiles(): React.JSX.Element {
       </div>
 
       <div className="find-panel__scope">
-        <ScopeSelector value={effectiveScope} onChange={setScope} />
+        <ScopeSelector scope={scope} />
       </div>
 
       <FindResults
-        hasRoot={scopeRoots.length > 0}
+        noRootText={scopeRoots.length > 0 ? null : scope.emptyText}
         loading={loading}
         stopped={stopped}
         error={error}
@@ -358,7 +359,7 @@ export function FindInFiles(): React.JSX.Element {
 
 /** One state at a time (no root / searching / error / stopped / empty / no matches / results). */
 function FindResults({
-  hasRoot,
+  noRootText,
   loading,
   stopped,
   error,
@@ -368,7 +369,8 @@ function FindResults({
   onToggleFile,
   onOpenResult,
 }: {
-  hasRoot: boolean;
+  /** Set when there is nothing to search: what to say instead. */
+  noRootText: string | null;
   loading: boolean;
   stopped: boolean;
   error: string | null;
@@ -378,8 +380,8 @@ function FindResults({
   onToggleFile: (key: string) => void;
   onOpenResult: (abs: string, match: RootedMatch) => void;
 }): React.JSX.Element {
-  if (!hasRoot) {
-    return <div className="find-panel__status">Open a folder to search.</div>;
+  if (noRootText !== null) {
+    return <div className="find-panel__status">{noRootText}</div>;
   }
   // Join the relative `file` to its own root in that root's separator: Windows sends `src\a.ts`,
   // and a mixed `C:\repo/src\a.ts` would open a second tab.

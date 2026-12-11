@@ -107,11 +107,12 @@
   color: var(--text);
 }
 
-/* ── scope selector (Workspace ▾ + Folder ▾) ─────────────────────────────── */
+/* ── scope selector (Module | Directory, then a module ▾ or a path field) ─── */
 .find-panel__scope {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
@@ -119,11 +120,37 @@
 .find-scope {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex: 1 1 auto;
   min-width: 0;
 }
-.find-scope__select {
+.find-scope__modes {
+  display: flex;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.find-scope__mode {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.find-scope__mode:hover {
+  color: var(--text);
+}
+.find-scope__mode:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.find-scope__mode--on {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.find-scope__select,
+.find-scope__dir-input {
   flex: 1 1 0;
   min-width: 0;
   background: var(--bg-app);
@@ -134,16 +161,85 @@
   font-size: 12px;
   padding: 4px 7px;
   outline: none;
+}
+.find-scope__select {
   cursor: pointer;
 }
-.find-scope__select:focus {
+.find-scope__select:focus,
+.find-scope__dir-input:focus {
   border-color: var(--accent);
   color: var(--text);
 }
-/* Locked Folder box under "All workspaces" — nothing to pick across many repos. */
-.find-scope__select:disabled {
+.find-scope__dir {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.find-scope__dir-input {
+  color: var(--text);
+}
+.find-scope__dir-input[aria-invalid="true"] {
+  border-color: #f0776a;
+}
+.find-scope__dir-btn {
+  flex: 0 0 auto;
+  min-width: 26px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-app);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  cursor: pointer;
+}
+.find-scope__dir-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+.find-scope__dir-btn:disabled {
   cursor: default;
-  opacity: 0.6;
+  opacity: 0.5;
+}
+.find-scope__recents {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--bg-elev);
+  border: 1px solid var(--group-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+.find-scope__recent {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.find-scope__recent:hover,
+.find-scope__recent:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.find-scope__error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 11px;
+  color: #f0776a;
 }
 
 /* ── find-files: a flat list of filename hits ───────────────────────────── */
@@ -169,6 +265,13 @@
 }
 .find-file:hover {
   background: var(--bg-elev);
+  color: var(--text);
+}
+/* The ↑↓-selected row; listed with :hover so hovering it keeps the keyboard highlight. */
+.find-file--active,
+.find-file--active:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--text);
 }
 .find-file__name {
@@ -302,7 +405,7 @@
 .find-group__caret.is-open {
   transform: rotate(90deg);
 }
-/* Per-repo tag (only under "All workspaces" with ≥2 roots): a dim,
+/* Per-repo tag (only under "All modules" with ≥2 roots): a dim,
    accent-tinted label that names the source repo, with a trailing "›" chevron. */
 .find-group__repo,
 .find-file__repo {

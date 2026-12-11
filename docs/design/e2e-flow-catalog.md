@@ -142,6 +142,8 @@ Grouped by surface. `Mod` = Cmd on macOS, Ctrl elsewhere (the app checks
 | S6 | **Open a match** | match row | click a match | `[data-testid="find-match"]` (`FindInFiles.tsx:356`) | opens the file at the line (`revealInEditor`) **and closes the overlay** | CI |
 | S7 | **Close Find** | Esc / ✕ | press Esc, or click ✕ | `[aria-label="Close search"]` (`FindInFiles.tsx:250`) | overlay disappears | CI |
 | S8 | **Truncated results** | broad query | search that exceeds caps | `[data-testid="find-truncated"]` (`FindInFiles.tsx:325`) | truncation note shows (Rust caps: 1000 matches / 500 files, `find.rs:22`) | CI (fixture with many hits) |
+| S9 | **Search a Directory** | scope row | click `Directory`, edit the path | `[role="radio"]` `Module` / `Directory`; `input[aria-label="Directory"]`; error `[data-testid="find-scope-error"]` (`ScopeSelector.tsx`) | the path starts from the module; searches run only under it, a gitignored folder included; a missing path shows "No such folder." and keeps the last results; tab + path survive a reopen and are shared with Find File | jsdom + E2E (`find-directory.e2e.ts`) |
+| S10 | **Find from the Files tree** | folder row menu | right-click a folder → `Find in Directory…` / `Find File in Directory…` | `[role="menuitem"]` (hint in an `aria-hidden` span) | the overlay opens on the Directory tab at that folder; `find_in_files` / `find_files` get it as `root` | browser tier (`scopedSearch.browser.test.tsx`) + E2E |
 
 ### 1.8 API client (`src/features/api/**`)
 

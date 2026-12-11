@@ -55,7 +55,7 @@ function restoreRecents(): void {
 /** The workspace an open overlay is scoped to: the select's value and the option the eye reads. */
 async function scopeOf(overlay: "find-files" | "find-in-files"): Promise<{ value: string; label: string }> {
   return browser.execute((id: string) => {
-    const sel = document.querySelector<HTMLSelectElement>(`[data-testid="${id}"] select[aria-label="Search workspace"]`);
+    const sel = document.querySelector<HTMLSelectElement>(`[data-testid="${id}"] select[aria-label="Module"]`);
     return { value: sel?.value ?? "", label: sel?.selectedOptions[0]?.textContent?.trim() ?? "" };
   }, overlay);
 }

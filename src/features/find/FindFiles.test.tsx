@@ -13,8 +13,8 @@ const findIpc = vi.hoisted(() => ({
 }));
 vi.mock("./findIpc", () => findIpc);
 
-// The scope selector's Folder dropdown reads subdirs via `read_dir`; mock only
-// that wrapper, keeping `readFile`/`writeFile` real for the editor a hit opens.
+// The Directory field checks its path via `read_dir`; mock only that wrapper, keeping
+// `readFile`/`writeFile` real for the editor a hit opens.
 const workspaceIpc = vi.hoisted(() => ({ readDir: vi.fn() }));
 vi.mock("../workspace/workspaceIpc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../workspace/workspaceIpc")>()),
@@ -380,7 +380,35 @@ describe("FindFiles — search", () => {
 
 /** Fan-out over two roots: one search per root, merged, repo-labelled; click and Enter both open
  * in the right repo. */
-describe("FindFiles — All workspaces (fan-out)", () => {
+describe("FindFiles — Directory scope", () => {
+  it("lists only files under the Directory path, the same path Find in Files uses", async () => {
+    setRoot("/w");
+    act(() => {
+      useAppStore.getState().uiActions.setFindScopeMode("directory");
+      useAppStore.getState().uiActions.setFindDirectory("/w/repos/api");
+    });
+    findIpc.findFiles.mockResolvedValue(result([hit("src/a.ts", "a.ts")]));
+
+    render(<FindFiles />);
+    openPanel();
+    expect(screen.getByRole("radio", { name: "Directory" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Directory")).toHaveValue("/w/repos/api");
+    typeQuery("a");
+    await runSearch();
+
+    expect(findIpc.findFiles).toHaveBeenLastCalledWith("/w/repos/api", "a", { caseSensitive: false }, "sid-1");
+    expect(screen.getByTestId("find-file-hit")).toHaveTextContent("a.ts");
+  });
+
+  it("asks for a path when the Directory field is empty and nothing is open", () => {
+    render(<FindFiles />);
+    openPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "Directory" }));
+    expect(screen.getByText("Type a folder path to search in.")).toBeInTheDocument();
+  });
+});
+
+describe("FindFiles — All modules (fan-out)", () => {
   const CI = { caseSensitive: false };
 
   const seedTwoRoots = () => {
@@ -392,7 +420,7 @@ describe("FindFiles — All workspaces (fan-out)", () => {
     });
   };
   const selectAll = () =>
-    fireEvent.change(screen.getByLabelText("Search workspace"), { target: { value: ALL_WORKSPACES } });
+    fireEvent.change(screen.getByLabelText("Module"), { target: { value: ALL_WORKSPACES } });
   const perRoot = () =>
     findIpc.findFiles.mockImplementation((root: string) =>
       Promise.resolve(
@@ -541,7 +569,7 @@ describe("FindFiles — cancelling a slow search", () => {
 
     render(<FindFiles />);
     openPanel();
-    fireEvent.change(screen.getByLabelText("Search workspace"), {
+    fireEvent.change(screen.getByLabelText("Module"), {
       target: { value: ALL_WORKSPACES },
     });
     typeQuery("x");
@@ -652,7 +680,7 @@ describe("FindFiles — cancelling a slow search", () => {
  * gazelle. */
 describe("FindFiles — scope follows the focused tab", () => {
   const CI = { caseSensitive: false };
-  const workspaceSelect = () => screen.getByLabelText("Search workspace");
+  const workspaceSelect = () => screen.getByLabelText("Module");
 
   const seedRoots = () => {
     setRoot("/w/alpha");

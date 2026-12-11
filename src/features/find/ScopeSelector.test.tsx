@@ -1,5 +1,5 @@
-/** `read_dir` is mocked at the module boundary. The Workspace options must include the primary
- * `workspaceRoot`; the Folder dropdown lists dirs only. */
+/** `read_dir`, the folder dialog and the home folder are mocked at the module boundary. Fake
+ * timers: the Directory path is checked `DIR_CHECK_MS` after the last keystroke. */
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,75 +10,78 @@ vi.mock("../workspace/workspaceIpc", async (importOriginal) => ({
   readDir: workspaceIpc.readDir,
 }));
 
-import { useAppStore } from "../../app/store";
-import type { FsEntry } from "../../app/types";
+const dialog = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+
+const home = vi.hoisted(() => ({ dir: null as string | null }));
+vi.mock("../../lib/homeDir", () => ({ useHomeDir: () => home.dir }));
+
+import { FIND_RECENT_DIRS_MAX, pushRecentDir, useAppStore } from "../../app/store";
 import { resetFleetStore } from "../../test/fleet-harness";
 import { resetStore } from "../../test/store-harness";
 import {
   ALL_WORKSPACES,
+  DIR_CHECK_MS,
   ScopeSelector,
+  describeDirError,
+  directoryPath,
   folderName,
-  scopeRootOf,
   useScope,
   workspaceOptions,
-  type ScopeValue,
 } from "./ScopeSelector";
 
-const setRoot = (path: string | null) =>
+const setRoots = (primary: string | null, browse: string[] = []) =>
   act(() => {
     useAppStore.setState((s) => {
-      s.workspaceRoot = path;
+      s.workspaceRoot = primary;
+      s.browseRoots = browse;
     });
   });
 
-const setBrowseRoots = (paths: string[]) =>
-  act(() => {
-    useAppStore.setState((s) => {
-      s.browseRoots = paths;
-    });
+const store = () => useAppStore.getState();
+
+/** The hook wired to the real picker, as the overlays do, with its outputs on display. */
+function Harness({ open = true }: { open?: boolean }): React.JSX.Element {
+  const scope = useScope(open);
+  return (
+    <>
+      <ScopeSelector scope={scope} />
+      <span data-testid="roots">{scope.scopeRoots.join("|")}</span>
+      <span data-testid="is-all">{String(scope.isAll)}</span>
+      <span data-testid="empty">{scope.emptyText}</span>
+    </>
+  );
+}
+
+const roots = () => screen.getByTestId("roots").textContent;
+const moduleSelect = () => screen.getByLabelText("Module") as HTMLSelectElement;
+const dirInput = () => screen.getByLabelText("Directory") as HTMLInputElement;
+const tab = (name: "Module" | "Directory") => screen.getByRole("radio", { name });
+const typeDir = (value: string) => fireEvent.change(dirInput(), { target: { value } });
+/** Let the path check's timer fire and its `read_dir` settle. */
+const settle = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(DIR_CHECK_MS);
   });
-
-const dir = (name: string): FsEntry => ({ name, path: `/w/${name}`, isDir: true });
-const file = (name: string): FsEntry => ({ name, path: `/w/${name}`, isDir: false });
-
-const workspaceSelect = () => screen.getByLabelText("Search workspace") as HTMLSelectElement;
-const folderSelect = () => screen.getByLabelText("Search folder") as HTMLSelectElement;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   resetStore();
   resetFleetStore();
+  home.dir = null;
   workspaceIpc.readDir.mockReset();
   workspaceIpc.readDir.mockResolvedValue([]);
+  dialog.open.mockReset();
 });
 
-afterEach(() => cleanup());
-
-describe("scopeRootOf", () => {
-  it("is null without a workspace", () => {
-    expect(scopeRootOf({ workspace: null, folder: "" })).toBeNull();
-    expect(scopeRootOf({ workspace: null, folder: "src" })).toBeNull();
-  });
-
-  it("is the workspace itself for the whole-workspace choice", () => {
-    expect(scopeRootOf({ workspace: "/w", folder: "" })).toBe("/w");
-  });
-
-  it("joins workspace + subfolder otherwise", () => {
-    expect(scopeRootOf({ workspace: "/w", folder: "src" })).toBe("/w/src");
-  });
-
-  it("joins a Windows workspace in its own separator — never a mixed `C:\\w/src`", () => {
-    expect(scopeRootOf({ workspace: "C:\\w", folder: "src" })).toBe("C:\\w\\src");
-    expect(scopeRootOf({ workspace: "C:\\", folder: "src" })).toBe("C:\\src");
-  });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
 });
 
 describe("workspaceOptions", () => {
-  it("puts the primary root first, then the multi-root list", () => {
+  it("puts the primary root first, then the multi-root list, deduped", () => {
     expect(workspaceOptions("/w", ["/a", "/b"])).toEqual(["/w", "/a", "/b"]);
-  });
-
-  it("dedups (a primary that also appears as a root shows once)", () => {
     expect(workspaceOptions("/w", ["/w", "/b"])).toEqual(["/w", "/b"]);
   });
 
@@ -100,200 +103,358 @@ describe("folderName", () => {
   });
 });
 
-describe("ScopeSelector — component", () => {
-  const noop = () => {};
-  const value = (over?: Partial<ScopeValue>): ScopeValue => ({
-    workspace: "/w",
-    folder: "",
-    ...over,
+describe("directoryPath", () => {
+  it("is blank for a blank field", () => {
+    expect(directoryPath("", "/h")).toBe("");
+    expect(directoryPath("   ", "/h")).toBe("");
   });
 
-  it("lists the primary workspace root (by basename), and dedups the multi-root union", () => {
-    setRoot("/home/me/gazelle");
-    setBrowseRoots(["/home/me/gazelle", "/home/me/other"]); // first is a dup of the primary
-
-    render(<ScopeSelector value={{ workspace: "/home/me/gazelle", folder: "" }} onChange={noop} />);
-
-    const opts = within(workspaceSelect()).getAllByRole("option") as HTMLOptionElement[];
-    // "All workspaces" first, then the deduped union: gazelle (primary)
-    // + other — not three roots.
-    expect(opts.map((o) => o.value)).toEqual([ALL_WORKSPACES, "/home/me/gazelle", "/home/me/other"]);
-    expect(opts.map((o) => o.textContent)).toEqual(["All workspaces", "gazelle", "other"]);
-    expect(workspaceSelect().value).toBe("/home/me/gazelle");
+  it("trims spaces and trailing separators, never past the root", () => {
+    expect(directoryPath("  /w/repos/ ", null)).toBe("/w/repos");
+    expect(directoryPath("/", null)).toBe("/");
+    expect(directoryPath("C:\\w\\", null)).toBe("C:\\w");
   });
 
-  it("loads the selected workspace's subfolders (dirs only) into the Folder dropdown", async () => {
-    setRoot("/w");
-    workspaceIpc.readDir.mockResolvedValue([dir("src"), file("README.md"), dir("tests")]);
-
-    render(<ScopeSelector value={value()} onChange={noop} />);
-
-    // "Whole workspace" is always first; then the two directories (no file).
-    expect(await screen.findByRole("option", { name: "src" })).toBeInTheDocument();
-    const opts = within(folderSelect()).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts.map((o) => o.textContent)).toEqual(["Whole workspace", "src", "tests"]);
-    expect(workspaceIpc.readDir).toHaveBeenCalledWith("/w");
+  it("expands a leading ~ once the home folder is known", () => {
+    expect(directoryPath("~", "/Users/sam")).toBe("/Users/sam");
+    expect(directoryPath("~/w/repos", "/Users/sam")).toBe("/Users/sam/w/repos");
+    expect(directoryPath("~\\w", "C:\\Users\\sam")).toBe("C:\\Users\\sam\\w");
   });
 
-  it("emits a workspace change (resetting the folder to whole-workspace)", () => {
-    setRoot("/w");
-    setBrowseRoots(["/w2"]);
-    const onChange = vi.fn();
-
-    render(<ScopeSelector value={value({ folder: "sub" })} onChange={onChange} />);
-    fireEvent.change(workspaceSelect(), { target: { value: "/w2" } });
-
-    expect(onChange).toHaveBeenCalledWith({ workspace: "/w2", folder: "" });
-  });
-
-  it("emits a folder change, keeping the workspace", async () => {
-    setRoot("/w");
-    workspaceIpc.readDir.mockResolvedValue([dir("src")]);
-    const onChange = vi.fn();
-
-    render(<ScopeSelector value={value()} onChange={onChange} />);
-    await screen.findByRole("option", { name: "src" });
-    fireEvent.change(folderSelect(), { target: { value: "src" } });
-
-    expect(onChange).toHaveBeenCalledWith({ workspace: "/w", folder: "src" });
-  });
-
-  it("shows a calm 'No folder open' placeholder, never reads a dir, and normalizes an empty pick to null", () => {
-    // No workspaceRoot, no browse roots → an empty option set.
-    const onChange = vi.fn();
-    render(<ScopeSelector value={{ workspace: null, folder: "" }} onChange={onChange} />);
-
-    const opts = within(workspaceSelect()).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts).toHaveLength(1);
-    expect(opts[0].textContent).toBe("No folder open");
-    expect(workspaceIpc.readDir).not.toHaveBeenCalled();
-
-    // The placeholder's empty value normalizes back to a null workspace.
-    fireEvent.change(workspaceSelect(), { target: { value: "" } });
-    expect(onChange).toHaveBeenCalledWith({ workspace: null, folder: "" });
-  });
-
-  it("ignores a superseded folder read when the workspace changes mid-load", async () => {
-    setRoot("/w");
-    setBrowseRoots(["/w2"]); // both are valid Workspace options
-    let resolveStale!: (e: FsEntry[]) => void;
-    workspaceIpc.readDir
-      .mockImplementationOnce(() => new Promise<FsEntry[]>((r) => (resolveStale = r)))
-      .mockResolvedValueOnce([dir("fresh")]);
-
-    const { rerender } = render(
-      <ScopeSelector value={{ workspace: "/w", folder: "" }} onChange={noop} />,
-    );
-    // Switch workspace before the first read resolves → its effect cleanup cancels it.
-    rerender(<ScopeSelector value={{ workspace: "/w2", folder: "" }} onChange={noop} />);
-    expect(await screen.findByRole("option", { name: "fresh" })).toBeInTheDocument();
-
-    // The stale read now resolves; it must NOT repopulate the (now /w2) dropdown.
-    await act(async () => {
-      resolveStale([dir("stale")]);
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole("option", { name: "stale" })).toBeNull();
-  });
-
-  it("stays calm (Whole workspace only) when read_dir rejects", async () => {
-    setRoot("/w");
-    workspaceIpc.readDir.mockRejectedValue(new Error("outside the workspace"));
-
-    render(<ScopeSelector value={value()} onChange={noop} />);
-    // Let the rejected read settle; the Folder dropdown keeps only its default.
-    await act(async () => {});
-
-    const opts = within(folderSelect()).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts.map((o) => o.textContent)).toEqual(["Whole workspace"]);
-  });
-
-  it("offers 'All workspaces' FIRST in the Workspace dropdown, before the individual roots", () => {
-    setRoot("/w");
-    setBrowseRoots(["/w2"]);
-
-    render(<ScopeSelector value={value()} onChange={noop} />);
-
-    const opts = within(workspaceSelect()).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts.map((o) => o.value)).toEqual([ALL_WORKSPACES, "/w", "/w2"]);
-    expect(opts[0].textContent).toBe("All workspaces");
-  });
-
-  it("does NOT offer 'All workspaces' when no folder is open (nothing to search across)", () => {
-    render(<ScopeSelector value={{ workspace: null, folder: "" }} onChange={noop} />);
-    const opts = within(workspaceSelect()).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts.map((o) => o.textContent)).toEqual(["No folder open"]);
-  });
-
-  it("selecting 'All workspaces' emits the sentinel scope (folder reset)", () => {
-    setRoot("/w");
-    const onChange = vi.fn();
-
-    render(<ScopeSelector value={value({ folder: "sub" })} onChange={onChange} />);
-    fireEvent.change(workspaceSelect(), { target: { value: ALL_WORKSPACES } });
-
-    expect(onChange).toHaveBeenCalledWith({ workspace: ALL_WORKSPACES, folder: "" });
-  });
-
-  it("locks the Folder box to a disabled 'All' under 'All workspaces', and reads no dir", () => {
-    setRoot("/w");
-    render(<ScopeSelector value={{ workspace: ALL_WORKSPACES, folder: "" }} onChange={noop} />);
-
-    const folder = folderSelect();
-    expect(folder).toBeDisabled();
-    const opts = within(folder).getAllByRole("option") as HTMLOptionElement[];
-    expect(opts.map((o) => o.textContent)).toEqual(["All"]);
-    // The sentinel is never treated as a directory.
-    expect(workspaceIpc.readDir).not.toHaveBeenCalled();
+  it("keeps ~ as typed while the home folder is unknown, and a ~ inside a name", () => {
+    expect(directoryPath("~/w", null)).toBe("~/w");
+    expect(directoryPath("~sam/w", "/Users/sam")).toBe("~sam/w");
   });
 });
 
-/** Through a harness wiring the hook to the real `<ScopeSelector/>`, as the overlays do. */
-describe("useScope — scopeRoots + isAll", () => {
-  function ScopeHarness(): React.JSX.Element {
-    const { effectiveScope, isAll, scopeRoot, scopeRoots, setScope } = useScope();
-    return (
-      <>
-        <ScopeSelector value={effectiveScope} onChange={setScope} />
-        <span data-testid="is-all">{String(isAll)}</span>
-        <span data-testid="scope-root">{scopeRoot ?? "null"}</span>
-        <span data-testid="scope-roots">{scopeRoots.join("|")}</span>
-      </>
+describe("describeDirError", () => {
+  it("words the read_dir refusals for the field", () => {
+    expect(describeDirError("path does not exist")).toBe("No such folder.");
+    expect(describeDirError("path is outside the allowed workspace roots")).toBe(
+      "That folder is not inside an open project.",
     );
-  }
+    expect(describeDirError("path is not a directory")).toBe("That path is a file, not a folder.");
+    expect(describeDirError(new Error("disk on fire"))).toBe("Error: disk on fire");
+  });
+});
 
-  const isAll = () => screen.getByTestId("is-all").textContent;
-  const singleRoot = () => screen.getByTestId("scope-root").textContent;
-  const roots = () => screen.getByTestId("scope-roots").textContent;
+describe("pushRecentDir", () => {
+  it("puts the path first, drops its earlier copy, and caps the list", () => {
+    expect(pushRecentDir(["/a", "/b"], "/b")).toEqual(["/b", "/a"]);
+    const many = Array.from({ length: FIND_RECENT_DIRS_MAX }, (_, i) => `/d${i}`);
+    const next = pushRecentDir(many, "/new");
+    expect(next).toHaveLength(FIND_RECENT_DIRS_MAX);
+    expect(next[0]).toBe("/new");
+    expect(next).not.toContain(`/d${FIND_RECENT_DIRS_MAX - 1}`);
+  });
 
-  it("a specific workspace (the default) yields one root and isAll=false", () => {
-    setRoot("/w");
-    setBrowseRoots(["/w2"]);
+  it("ignores a blank path, trims the rest", () => {
+    expect(pushRecentDir(["/a"], "  ")).toEqual(["/a"]);
+    expect(pushRecentDir([], " /a ")).toEqual(["/a"]);
+  });
+});
 
-    render(<ScopeHarness />);
-    // Defaults to the primary root with no interaction.
-    expect(isAll()).toBe("false");
-    expect(singleRoot()).toBe("/w");
+describe("Module tab", () => {
+  it("lists All modules first, then each open root by name, and defaults to the primary", () => {
+    setRoots("/home/me/gazelle", ["/home/me/gazelle", "/home/me/other"]);
+    render(<Harness />);
+
+    expect(tab("Module")).toHaveAttribute("aria-checked", "true");
+    const opts = within(moduleSelect()).getAllByRole("option") as HTMLOptionElement[];
+    expect(opts.map((o) => o.value)).toEqual([ALL_WORKSPACES, "/home/me/gazelle", "/home/me/other"]);
+    expect(opts.map((o) => o.textContent)).toEqual(["All modules", "gazelle", "other"]);
+    expect(moduleSelect().value).toBe("/home/me/gazelle");
+    expect(roots()).toBe("/home/me/gazelle");
+    expect(screen.getByTestId("is-all").textContent).toBe("false");
+  });
+
+  it("All modules searches every open root", () => {
+    setRoots("/w", ["/w2"]);
+    render(<Harness />);
+
+    fireEvent.change(moduleSelect(), { target: { value: ALL_WORKSPACES } });
+
+    expect(roots()).toBe("/w|/w2");
+    expect(screen.getByTestId("is-all").textContent).toBe("true");
+  });
+
+  it("with nothing open: 'No folder open', no roots, and the open-a-folder text", () => {
+    render(<Harness />);
+
+    const opts = within(moduleSelect()).getAllByRole("option");
+    expect(opts.map((o) => o.textContent)).toEqual(["No folder open"]);
+    fireEvent.change(moduleSelect(), { target: { value: "" } });
+    expect(roots()).toBe("");
+    expect(screen.getByTestId("empty").textContent).toBe("Open a folder to search.");
+    expect(store().findDirectory).toBeNull();
+  });
+
+  it("picking a module restarts the Directory path from it; All modules leaves the path alone", () => {
+    setRoots("/w", ["/w2"]);
+    render(<Harness />);
+
+    fireEvent.change(moduleSelect(), { target: { value: "/w2" } });
+    expect(roots()).toBe("/w2");
+    expect(store().findDirectory).toBe("/w2");
+
+    fireEvent.change(moduleSelect(), { target: { value: ALL_WORKSPACES } });
+    expect(store().findDirectory).toBe("/w2");
+  });
+});
+
+describe("Directory tab", () => {
+  it("first visit starts from the module on screen, searched as typed until checked", async () => {
+    setRoots("/w", ["/w2"]);
+    render(<Harness />);
+    fireEvent.change(moduleSelect(), { target: { value: "/w2" } });
+
+    fireEvent.click(tab("Directory"));
+
+    expect(store().findScopeMode).toBe("directory");
+    expect(tab("Directory")).toHaveAttribute("aria-checked", "true");
+    expect(dirInput().value).toBe("/w2");
+    expect(roots()).toBe("/w2");
+    await settle();
+    expect(workspaceIpc.readDir).toHaveBeenCalledWith("/w2");
+    expect(roots()).toBe("/w2");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(dirInput()).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it("from All modules the first visit starts from the first module", () => {
+    setRoots("/w", ["/w2"]);
+    render(<Harness />);
+    fireEvent.change(moduleSelect(), { target: { value: ALL_WORKSPACES } });
+
+    fireEvent.click(tab("Directory"));
+
+    expect(dirInput().value).toBe("/w");
+  });
+
+  it("with nothing open the field starts blank and says what to type", () => {
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+
+    expect(dirInput().value).toBe("");
+    expect(roots()).toBe("");
+    expect(screen.getByTestId("empty").textContent).toBe("Type a folder path to search in.");
+  });
+
+  it("keeps a path the user left, even a cleared one, instead of reseeding it", () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    typeDir("/w/repos/api");
+    fireEvent.click(tab("Module"));
+    expect(store().findScopeMode).toBe("module");
+    expect(roots()).toBe("/w");
+
+    fireEvent.click(tab("Directory"));
+    expect(dirInput().value).toBe("/w/repos/api");
+
+    typeDir("");
+    fireEvent.click(tab("Module"));
+    fireEvent.click(tab("Directory"));
+    expect(dirInput().value).toBe("/w");
+  });
+
+  it("a typed path is checked once typing settles, then searched", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    await settle();
+
+    typeDir("/w/repos/herald");
+    await settle();
+
+    expect(workspaceIpc.readDir).toHaveBeenLastCalledWith("/w/repos/herald");
+    expect(roots()).toBe("/w/repos/herald");
+  });
+
+  it("a path that is not there says so and keeps searching the last good one", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    await settle();
+
+    workspaceIpc.readDir.mockRejectedValue("path does not exist");
+    typeDir("/w/repos/hera");
+    // Unchecked yet: the last good path stays searched, not the half-typed one.
+    expect(roots()).toBe("/w");
+    await settle();
+
+    expect(screen.getByRole("alert").textContent).toBe("No such folder.");
+    expect(dirInput()).toHaveAttribute("aria-invalid", "true");
     expect(roots()).toBe("/w");
   });
 
-  it("'All workspaces' yields every open root, a null single root, and isAll=true", () => {
-    setRoot("/w");
-    setBrowseRoots(["/w2"]);
+  it("a bad path with nothing good before it searches nothing", async () => {
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    workspaceIpc.readDir.mockRejectedValue("path is outside the allowed workspace roots");
 
-    render(<ScopeHarness />);
-    fireEvent.change(workspaceSelect(), { target: { value: ALL_WORKSPACES } });
+    typeDir("/elsewhere");
+    expect(roots()).toBe("/elsewhere");
+    await settle();
 
-    expect(isAll()).toBe("true");
-    expect(roots()).toBe("/w|/w2");
-    // No single root to name under All — the overlays iterate `scopeRoots`.
-    expect(singleRoot()).toBe("null");
+    expect(screen.getByRole("alert").textContent).toBe("That folder is not inside an open project.");
+    expect(roots()).toBe("");
   });
 
-  it("no workspace open → empty scopeRoots (the 'open a folder' state)", () => {
-    render(<ScopeHarness />);
-    expect(isAll()).toBe("false");
-    expect(roots()).toBe("");
-    expect(singleRoot()).toBe("null");
+  it("clearing the field keeps the last good path searched", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    await settle();
+
+    typeDir("");
+    await settle();
+
+    expect(roots()).toBe("/w");
+    expect(workspaceIpc.readDir).toHaveBeenCalledTimes(1);
+  });
+
+  it("expands ~ before checking and searching", async () => {
+    home.dir = "/Users/sam";
+    setRoots("/Users/sam/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+
+    typeDir("~/w/repos");
+    await settle();
+
+    expect(workspaceIpc.readDir).toHaveBeenLastCalledWith("/Users/sam/w/repos");
+    expect(roots()).toBe("/Users/sam/w/repos");
+    expect(dirInput().value).toBe("~/w/repos");
+  });
+
+  it("a check that a newer path overtook is dropped, pass or fail", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    const pending: { resolve: () => void; reject: (e: string) => void }[] = [];
+    workspaceIpc.readDir.mockImplementation(
+      () =>
+        new Promise<never[]>((resolve, reject) =>
+          pending.push({ resolve: () => resolve([]), reject }),
+        ),
+    );
+
+    await settle(); // checking "/w": pending[0]
+    typeDir("/w/a");
+    await settle(); // checking "/w/a": pending[1]
+    typeDir("/w/b");
+    await act(async () => {
+      pending[0].resolve();
+      pending[1].reject("path does not exist");
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(roots()).toBe("/w/b");
+  });
+
+  it("checks nothing while the overlay is closed", async () => {
+    setRoots("/w");
+    act(() => {
+      store().uiActions.setFindScopeMode("directory");
+      store().uiActions.setFindDirectory("/w/x");
+    });
+    const { rerender } = render(<Harness open={false} />);
+    await settle();
+    expect(workspaceIpc.readDir).not.toHaveBeenCalled();
+
+    rerender(<Harness open />);
+    await settle();
+    expect(workspaceIpc.readDir).toHaveBeenCalledWith("/w/x");
+  });
+
+  it("Enter or leaving the field remembers a checked path; an unchecked or bad one is not", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+
+    fireEvent.keyDown(dirInput(), { key: "Enter" }); // not checked yet
+    expect(store().findRecentDirs).toEqual([]);
+    await settle();
+    fireEvent.keyDown(dirInput(), { key: "a" });
+    expect(store().findRecentDirs).toEqual([]);
+    fireEvent.keyDown(dirInput(), { key: "Enter" });
+    expect(store().findRecentDirs).toEqual(["/w"]);
+
+    typeDir("/w/src");
+    await settle();
+    fireEvent.blur(dirInput());
+    expect(store().findRecentDirs).toEqual(["/w/src", "/w"]);
+
+    workspaceIpc.readDir.mockRejectedValue("path does not exist");
+    typeDir("/w/nope");
+    await settle();
+    fireEvent.blur(dirInput());
+    expect(store().findRecentDirs).toEqual(["/w/src", "/w"]);
+  });
+
+  it("▾ lists the recent directories and picking one searches it", () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    const recentsBtn = screen.getByRole("button", { name: "Recent directories" });
+    expect(recentsBtn).toBeDisabled();
+
+    act(() => {
+      store().uiActions.rememberFindDir("/w/old");
+      store().uiActions.rememberFindDir("/w");
+    });
+    expect(recentsBtn).toBeEnabled();
+    fireEvent.click(recentsBtn);
+    expect(recentsBtn).toHaveAttribute("aria-expanded", "true");
+    const list = screen.getByRole("listbox", { name: "Recent directories" });
+    const options = within(list).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["/w", "/w/old"]);
+    expect(options.map((o) => o.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+
+    fireEvent.click(within(list).getByRole("button", { name: "/w/old" }));
+
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(dirInput().value).toBe("/w/old");
+    expect(store().findRecentDirs).toEqual(["/w/old", "/w"]);
+    expect(roots()).toBe("/w/old");
+
+    fireEvent.click(recentsBtn);
+    fireEvent.click(recentsBtn);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("… opens the folder picker at the current path and searches what it returns", async () => {
+    setRoots("/w");
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    dialog.open.mockResolvedValue("/w/picked");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Choose a folder" }));
+    });
+
+    expect(dialog.open).toHaveBeenCalledWith({ directory: true, multiple: false, defaultPath: "/w" });
+    expect(dirInput().value).toBe("/w/picked");
+    expect(store().findRecentDirs).toEqual(["/w/picked"]);
+  });
+
+  it("a cancelled or failed folder picker changes nothing", async () => {
+    render(<Harness />);
+    fireEvent.click(tab("Directory"));
+    const browse = screen.getByRole("button", { name: "Choose a folder" });
+
+    dialog.open.mockResolvedValueOnce(null);
+    await act(async () => fireEvent.click(browse));
+    expect(dialog.open).toHaveBeenLastCalledWith({
+      directory: true,
+      multiple: false,
+      defaultPath: undefined,
+    });
+    dialog.open.mockRejectedValueOnce(new Error("dialog not allowed"));
+    await act(async () => fireEvent.click(browse));
+
+    expect(dirInput().value).toBe("");
+    expect(store().findRecentDirs).toEqual([]);
   });
 });
