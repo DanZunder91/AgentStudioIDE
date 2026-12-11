@@ -442,29 +442,29 @@ mod tests {
              raise SLOW_TREE_FILES"
         );
 
-        let flag = Arc::new(AtomicBool::new(false));
-        let walk_flag = Arc::clone(&flag);
-        let root = t.root.clone();
-        let walk_roots = roots.clone();
-        let started = Instant::now();
-        let walker = std::thread::spawn(move || {
-            search_files_cancellable(&root, "needle", &opts(), &walk_roots, Some(&walk_flag))
-        });
-        // Cancel a tenth of the way into the walk we just MEASURED, rather than after a
-        // pinned number of milliseconds: a hard-coded delay is a flake waiting for a
-        // faster machine (this test caught itself at 28ms against a 30ms floor).
-        std::thread::sleep((uncancelled / 10).max(Duration::from_millis(1)));
-        flag.store(true, Ordering::Relaxed);
-        let err = walker.join().expect("walk thread").unwrap_err();
-        let cancelled_in = started.elapsed();
-
-        assert_eq!(err, CANCELLED);
-        // The CEILING: it stopped where the cancel landed, not after finishing the tree.
-        assert!(
-            cancelled_in * 2 < uncancelled,
-            "a cancel must cut the walk short: stopped in {cancelled_in:?}, a full walk is \
-             {uncancelled:?}"
-        );
+        // The CEILING, best of three: tests running alongside only ever add time, so one try
+        // under it proves the cancel cut the walk short; a cancel that waits for the end misses all.
+        let mut tries = Vec::new();
+        for _ in 0..3 {
+            let flag = Arc::new(AtomicBool::new(false));
+            let walk_flag = Arc::clone(&flag);
+            let root = t.root.clone();
+            let walk_roots = roots.clone();
+            let started = Instant::now();
+            let walker = std::thread::spawn(move || {
+                search_files_cancellable(&root, "needle", &opts(), &walk_roots, Some(&walk_flag))
+            });
+            // Cancel a tenth into the MEASURED walk: a fixed delay flakes on a faster machine.
+            std::thread::sleep((uncancelled / 10).max(Duration::from_millis(1)));
+            flag.store(true, Ordering::Relaxed);
+            let err = walker.join().expect("walk thread").unwrap_err();
+            tries.push(started.elapsed());
+            assert_eq!(err, CANCELLED);
+            if tries.iter().any(|&c| c * 2 < uncancelled) {
+                return;
+            }
+        }
+        panic!("a cancel must cut the walk short: stopped in {tries:?}, a full walk is {uncancelled:?}");
     }
 
     /// The scope guard runs BEFORE any walking — pinned by ordering, not by inspection.
