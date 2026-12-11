@@ -577,7 +577,6 @@ mod tests {
     // These pin the kill half; the no-freeze half is `find_in_files`'s async signature.
 
     use std::sync::atomic::Ordering;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     /// A full walk must take clearly longer than a cancel needs to land; the floor
@@ -657,27 +656,11 @@ mod tests {
              raise SLOW_TREE_FILES"
         );
 
-        let flag = Arc::new(AtomicBool::new(false));
-        let walk_flag = Arc::clone(&flag);
+        // The CEILING: raised a tenth in, the cancel stops the walk well before its end.
         let root = t.root.clone();
-        let walk_roots = roots.clone();
-        let started = Instant::now();
-        let walker = std::thread::spawn(move || {
-            search_cancellable(&root, "needle", &opts(), &walk_roots, Some(&walk_flag))
+        crate::find_cancel::assert_cancel_cuts_walk_short(uncancelled, move |flag| {
+            search_cancellable(&root, "needle", &opts(), &roots, Some(flag))
         });
-        // Cancel a tenth into the measured walk; a fixed delay flakes on faster machines.
-        std::thread::sleep((uncancelled / 10).max(Duration::from_millis(1)));
-        flag.store(true, Ordering::Relaxed);
-        let err = walker.join().expect("walk thread").unwrap_err();
-        let cancelled_in = started.elapsed();
-
-        assert_eq!(err, CANCELLED);
-        // The CEILING: it stopped where the cancel landed, not after finishing the tree.
-        assert!(
-            cancelled_in * 2 < uncancelled,
-            "a cancel must cut the walk short: stopped in {cancelled_in:?}, a full walk is \
-             {uncancelled:?}"
-        );
     }
 
     /// The per-matched-line poll, which is what stops a cancel appearing to hang on one

@@ -9,6 +9,7 @@ import { VillageView } from "../villageView";
 import type { Camera } from "./camera";
 import { loadSprites, renderFrame } from "./index";
 import { CAR_WINDOWS, LAMP_PITCH, METRO, METRO_RISE, paintSubway, paintSubwayLights, RING, STAIRS, STATION, TRAIN, TUNNEL } from "./subway";
+import { perfBound } from "../../../test/perfBound";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -195,17 +196,17 @@ describe("the subway's frame cost (the reference city)", () => {
         [1280, 800, 1],
       ] as const) {
         const { view, ctx, size } = await cityView(w, h, dpr, amb);
-        expect(time(`${name} Fit ${w}x${h}@${dpr} (zoom ${view.camera.zoom})`, ctx, view.camera, size, DWELL, amb)).toBeLessThan(3);
+        expect(time(`${name} Fit ${w}x${h}@${dpr} (zoom ${view.camera.zoom})`, ctx, view.camera, size, DWELL, amb)).toBeLessThan(perfBound(3));
       }
       for (const steps of [2, 3, 4]) {
         const { view, ctx, size } = await cityView(1280, 800, 1, amb);
         onStation(view, steps);
-        expect(time(`${name} zoom ${view.camera.zoom} on the station`, ctx, view.camera, size, DWELL, amb)).toBeLessThan(3);
+        expect(time(`${name} zoom ${view.camera.zoom} on the station`, ctx, view.camera, size, DWELL, amb)).toBeLessThan(perfBound(3));
       }
     }
     // The rain changes nothing underground (the drops end at the far sidewalk).
     const { view, ctx, size } = await cityView(1280, 800, 2, rain);
-    expect(time(`rain Fit 1280x800@2 (zoom ${view.camera.zoom})`, ctx, view.camera, size, CRUISE_MS + 2000, rain)).toBeLessThan(3);
+    expect(time(`rain Fit 1280x800@2 (zoom ${view.camera.zoom})`, ctx, view.camera, size, CRUISE_MS + 2000, rain)).toBeLessThan(perfBound(3));
     console.log(`[subway frame cost]\n${results.join("\n")}`);
   });
 });

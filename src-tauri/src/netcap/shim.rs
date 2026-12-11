@@ -220,7 +220,10 @@ exit "${FAKE_EXIT:-0}"
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            child.stdin.take().unwrap().write_all(stdin).unwrap();
+            // The shim may exit before reading its stdin: EPIPE is not a failure.
+            if let Err(e) = child.stdin.take().unwrap().write_all(stdin) {
+                assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+            }
             let out = child.wait_with_output().unwrap();
             (
                 String::from_utf8(out.stdout).unwrap(),

@@ -1,4 +1,4 @@
-# CI — the "Definition of Done" gates, run on demand.
+# CI — the "Definition of Done" gates, on every pull request to main and on demand.
 #
 # Mirrors the gate commands that `npm run verify` (scripts/verify.mjs) runs. If you
 # change a gate command here, change it there too (and vice versa) — they are one
@@ -9,10 +9,16 @@
 # push. It lives in `.github/workflows/build.yml`, run on demand.
 name: CI
 
-# Manual only: all of this runs locally and GitHub only creates the build. The gate is
-# `npm run verify` on the machine doing the work (scripts/verify.mjs); this workflow stays
-# available on demand.
+# Every pull request to main shows these checks (doc-only changes skipped). The authority is
+# still `npm run verify` on the machine doing the work (scripts/verify.mjs), which also runs the
+# integration tiers this workflow cannot; this is the second opinion on clean runners.
 on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".claude/**"
   workflow_dispatch:
     inputs:
       # `windows-rust` runs ONE job: clippy + cargo test on a real Windows machine. It exists
@@ -20,7 +26,7 @@ on:
       # the connection tables, the process lookup, the no-console spawn — can only execute
       # here (some Windows-only bugs are invisible to every local gate).
       # `scripts/windows-check.mjs` compiles and lints that code locally; this
-      # is the only place it RUNS. Still manual: nothing here adds a trigger.
+      # is the only place it RUNS. A pull request runs `all`.
       scope:
         description: "What to run"
         type: choice

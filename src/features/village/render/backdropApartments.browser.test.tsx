@@ -16,6 +16,7 @@ import type { Camera } from "./camera";
 import { paintCityBackdrop, paintCityNight } from "./city";
 import { landmarksFor, placeLandmarks } from "./landmarks";
 import { sx, sy } from "./paint";
+import { perfBound } from "../../../test/perfBound";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -293,9 +294,9 @@ describe("the layer's frame cost (the reference city)", () => {
         const all = median(nightPass) - without({ lights: true, face: true }, () => median(nightPass));
         results.push(`${label} (zoom ${cam.zoom}), ${phase}: + ${day.toFixed(3)} ms to the backdrop, + ${lights.toFixed(3)} ms to the night pass (+ ${all.toFixed(3)} ms with its face)`);
         // A loose bound (the budget is 0.3 ms each at Fit, measured in the PR): a busy machine must not flake it.
-        expect(day).toBeLessThan(3);
-        expect(lights).toBeLessThan(3);
-        expect(all).toBeLessThan(3);
+        expect(day).toBeLessThan(perfBound(3));
+        expect(lights).toBeLessThan(perfBound(3));
+        expect(all).toBeLessThan(perfBound(3));
       }
     }
     console.log(`[apartments frame cost]\n${results.join("\n")}`);

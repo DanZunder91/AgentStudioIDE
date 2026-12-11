@@ -371,7 +371,6 @@ mod tests {
     // command walking a big tree on the IPC thread. These pin the kill half.
 
     use std::sync::atomic::Ordering;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     /// Entries in the slow fixture — enough that a full walk takes clearly more time than
@@ -442,29 +441,11 @@ mod tests {
              raise SLOW_TREE_FILES"
         );
 
-        let flag = Arc::new(AtomicBool::new(false));
-        let walk_flag = Arc::clone(&flag);
+        // The CEILING: raised a tenth in, the cancel stops the walk well before its end.
         let root = t.root.clone();
-        let walk_roots = roots.clone();
-        let started = Instant::now();
-        let walker = std::thread::spawn(move || {
-            search_files_cancellable(&root, "needle", &opts(), &walk_roots, Some(&walk_flag))
+        crate::find_cancel::assert_cancel_cuts_walk_short(uncancelled, move |flag| {
+            search_files_cancellable(&root, "needle", &opts(), &roots, Some(flag))
         });
-        // Cancel a tenth of the way into the walk we just MEASURED, rather than after a
-        // pinned number of milliseconds: a hard-coded delay is a flake waiting for a
-        // faster machine (this test caught itself at 28ms against a 30ms floor).
-        std::thread::sleep((uncancelled / 10).max(Duration::from_millis(1)));
-        flag.store(true, Ordering::Relaxed);
-        let err = walker.join().expect("walk thread").unwrap_err();
-        let cancelled_in = started.elapsed();
-
-        assert_eq!(err, CANCELLED);
-        // The CEILING: it stopped where the cancel landed, not after finishing the tree.
-        assert!(
-            cancelled_in * 2 < uncancelled,
-            "a cancel must cut the walk short: stopped in {cancelled_in:?}, a full walk is \
-             {uncancelled:?}"
-        );
     }
 
     /// The scope guard runs BEFORE any walking — pinned by ordering, not by inspection.

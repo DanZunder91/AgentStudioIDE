@@ -567,17 +567,14 @@ fn is_executable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.is_file()
     }
 }
 
@@ -2626,12 +2623,15 @@ node  \"%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n)\r\n";
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn /bin/sh");
-        child
+        // A hook with nothing to do may exit before reading its payload: EPIPE is not a failure.
+        if let Err(e) = child
             .stdin
             .take()
             .unwrap()
             .write_all(br#"{"hook_event_name":"SessionStart","session_id":"s"}"#)
-            .unwrap();
+        {
+            assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+        }
         child.wait_with_output().unwrap()
     }
 
@@ -2695,7 +2695,10 @@ node  \"%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n)\r\n";
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn /bin/sh");
-        child.stdin.take().unwrap().write_all(b"{}").unwrap();
+        // A hook with nothing to do may exit before reading its payload: EPIPE is not a failure.
+        if let Err(e) = child.stdin.take().unwrap().write_all(b"{}") {
+            assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+        }
         child.wait_with_output().unwrap()
     }
 
@@ -3033,7 +3036,10 @@ node  \"%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n)\r\n";
                 .no_window()
                 .spawn()
                 .expect("Git Bash runs");
-            child.stdin.take().unwrap().write_all(b"{}").unwrap();
+            // A hook with nothing to do may exit before reading its payload: EPIPE is fine.
+            if let Err(e) = child.stdin.take().unwrap().write_all(b"{}") {
+                assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+            }
             child.wait_with_output().unwrap()
         };
         // The hook, twice (a resume fires SessionStart again): one line, and stdout stays JSON.

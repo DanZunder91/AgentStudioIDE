@@ -10,6 +10,7 @@ import { renderFrame, type Camera } from "./index";
 import { KIOSK } from "./lift";
 import { loadSprites } from "./index";
 import { LIGHTS, PAINTS, drawVehicle, paintVehicleLights } from "./vehicles";
+import { perfBound } from "../../../test/perfBound";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -201,8 +202,8 @@ describe("frame cost — the reference city with its traffic", () => {
           `${zoomSteps ? "zoom 3×" : "Fit"} ${hour === 12 ? "day" : "night"}: frame ${withMs.toFixed(2)} ms with traffic, ${withoutMs.toFixed(2)} ms without; ` +
             `traffic update ${updateUs.toFixed(1)} µs; six vehicles painted (bodies, spray, lights) ${paintUs.toFixed(1)} µs`,
         );
-        expect(updateUs).toBeLessThan(100);
-        expect(paintUs).toBeLessThan(500);
+        expect(updateUs).toBeLessThan(perfBound(100));
+        expect(paintUs).toBeLessThan(perfBound(500));
       }
     console.log(`[traffic frame cost]\n${rows.join("\n")}`);
   }, 120_000);
