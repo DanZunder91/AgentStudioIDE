@@ -43,6 +43,55 @@ describe("ContextMenu — rendering", () => {
   });
 });
 
+describe("ContextMenu — shortcut hints", () => {
+  const withHint: ContextMenuItem[] = [
+    { label: "Find in Directory…", shortcut: "⇧⌘F", onSelect: vi.fn() },
+    { label: "New File", onSelect: vi.fn() },
+  ];
+
+  it("renders a leaf's shortcut as a trailing, aria-hidden hint outside the accessible name", () => {
+    render(<ContextMenu items={withHint} x={0} y={0} onClose={vi.fn()} ariaLabel="m" />);
+
+    // The exact-name query is itself the proof: the hint adds nothing to the name.
+    const btn = screen.getByRole("menuitem", { name: "Find in Directory…" });
+    expect(btn).toHaveAccessibleName("Find in Directory…");
+    expect(btn.textContent).toBe("Find in Directory…⇧⌘F");
+    expect(btn).toHaveClass("has-shortcut");
+    const hint = btn.lastElementChild!;
+    expect(hint).toHaveClass("context-menu__shortcut");
+    expect(hint).toHaveAttribute("aria-hidden", "true");
+    expect(hint.textContent).toBe("⇧⌘F");
+  });
+
+  it("leaves an item without a shortcut exactly as before — no hint, no class, label only", () => {
+    render(<ContextMenu items={withHint} x={0} y={0} onClose={vi.fn()} ariaLabel="m" />);
+
+    const plain = screen.getByRole("menuitem", { name: "New File" });
+    expect(plain.textContent).toBe("New File");
+    expect(plain.children).toHaveLength(0);
+    expect(plain).not.toHaveClass("has-shortcut");
+    expect(plain.className).toBe("context-menu__item");
+  });
+
+  it("selecting an item with a hint still fires onSelect then onClose — also from a click on the hint", async () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    const items: ContextMenuItem[] = [{ label: "Find in Directory…", shortcut: "Ctrl+Shift+F", onSelect }];
+    const { unmount } = render(<ContextMenu items={items} x={0} y={0} onClose={onClose} ariaLabel="m" />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("menuitem", { name: "Find in Directory…" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+    render(<ContextMenu items={items} x={0} y={0} onClose={onClose} ariaLabel="m" />);
+    await user.click(screen.getByText("Ctrl+Shift+F"));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("ContextMenu — selection", () => {
   it("clicking an item fires onSelect then onClose", async () => {
     const onSelect = vi.fn();

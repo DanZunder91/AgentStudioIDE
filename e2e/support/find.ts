@@ -19,7 +19,7 @@ export async function openWithFindFiles(name: string, workspaceLabel?: string): 
   const panel = await $('[data-testid="find-files"]');
   await panel.waitForDisplayed({ timeout: 10_000 });
   if (workspaceLabel) {
-    await $('[data-testid="find-files"] select[aria-label="Search workspace"]').selectByVisibleText(workspaceLabel);
+    await $('[data-testid="find-files"] select[aria-label="Module"]').selectByVisibleText(workspaceLabel);
   }
   await $('[data-testid="find-files"] input[aria-label="Find files"]').setValue(name);
   const hit = await browser.waitUntil(

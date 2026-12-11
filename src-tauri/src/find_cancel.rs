@@ -122,19 +122,34 @@ pub(crate) fn assert_cancel_cuts_walk_short<T: Send + 'static>(
     let mut tries = Vec::new();
     for _ in 0..5 {
         let flag = Arc::new(AtomicBool::new(false));
-        let (walk_flag, walk_fn) = (Arc::clone(&flag), Arc::clone(&walk));
+        let started = Arc::new(AtomicBool::new(false));
+        let (walk_flag, walk_started, walk_fn) =
+            (Arc::clone(&flag), Arc::clone(&started), Arc::clone(&walk));
         let walker = std::thread::spawn(move || {
+            walk_started.store(true, Ordering::Release);
             let began = Instant::now();
             let err = walk_fn(&walk_flag).err();
             (began, Instant::now(), err)
         });
-        std::thread::sleep((full / 10).max(Duration::from_millis(1)));
+        // Yield, never sleep: a macOS runner woke an 18 ms sleep 100-150 ms late, after the walk.
+        while !started.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        let wait = Instant::now();
+        while wait.elapsed() < (full / 10).max(Duration::from_millis(1)) {
+            std::thread::yield_now();
+        }
         flag.store(true, Ordering::Relaxed);
         let raised = Instant::now();
         let (began, ended, err) = walker.join().expect("walk thread");
         let raised_at = raised.saturating_duration_since(began);
         let after = ended.saturating_duration_since(raised);
-        tries.push((raised_at, after));
+        let outcome = if err.is_some() {
+            "cancelled"
+        } else {
+            "finished"
+        };
+        tries.push((raised_at, after, outcome));
         // `Ok` = the walk ended before the flag (inconclusive). `left` is what an end-only cancel
         // would still walk; a try raised in the walk's last quarter proves nothing either way.
         let left = full.saturating_sub(raised_at);
@@ -146,8 +161,8 @@ pub(crate) fn assert_cancel_cuts_walk_short<T: Send + 'static>(
         }
     }
     panic!(
-        "a cancel must cut the walk short: (flag raised at, walk ran on for) = {tries:?}, a full \
-         walk is {full:?}"
+        "a cancel must cut the walk short: (flag raised at, walk ran on for, outcome) = {tries:?}, \
+         a full walk is {full:?}"
     );
 }
 

@@ -1,5 +1,5 @@
 /** Fuzzy filename finder (Cmd/Ctrl+Shift+O), FindInFiles' sibling: a self-installing overlay
- * scoped by `<ScopeSelector/>`; one row per file. Click, or Enter on row one, opens and closes. */
+ * scoped by `<ScopeSelector/>`; one row per file. ↑↓ pick a row; click or Enter opens and closes. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -36,7 +36,7 @@ function isCancelled(err: unknown): boolean {
 }
 
 /** One debounced search run. `cancelled` lets the Stop button neuter its reply; `ids` holds one
- * search id per root, since "All workspaces" fans out and every leg must stop. */
+ * search id per root, since "All modules" fans out and every leg must stop. */
 interface SearchRun {
   cancelled: boolean;
   ids: readonly string[];
@@ -88,6 +88,18 @@ function mergeFilesResults(perRoot: { root: string; res: FindFilesResult }[]): M
   return { files, truncated, multiRoot: perRoot.length > 1 };
 }
 
+/** The ↑↓-selected row, tied to the result it was picked in: any new result object (new query,
+ * scope or search) reads as row 0 with no reset effect. */
+interface ActiveRow {
+  of: MergedFilesResult | null;
+  index: number;
+}
+
+/** Keep the keyboard-selected row visible. Optional-call: jsdom ships no scrollIntoView. */
+function scrollRowIntoView(list: HTMLUListElement | null, index: number): void {
+  list?.children.item(index)?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function FindFiles(): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -96,8 +108,11 @@ export function FindFiles(): React.JSX.Element {
   const [loading, setLoading] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeRow, setActiveRow] = useState<ActiveRow>({ of: null, index: 0 });
+  const activeIndex = activeRow.of === result ? activeRow.index : 0;
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   // The run that currently owns the panel — scheduled (debouncing) or in flight.
   // A ref, not state: the Stop button and the search effect both need it, and it
@@ -105,9 +120,10 @@ export function FindFiles(): React.JSX.Element {
   const runRef = useRef<SearchRun>(idleRun());
 
   // The set of roots the search fans out over: one by default (the workspace of
-  // the tab the user is in), or every open root under "All workspaces".
+  // the tab the user is in), or every open root under "All modules".
   // `open` re-arms the context default on every fresh open.
-  const { effectiveScope, scopeRoots, setScope } = useScope(open);
+  const scope = useScope(open);
+  const { scopeRoots } = scope;
 
   /** Stop the owning run (Rust abandons the walk, the reply is neutered) and show "stopped" at
    * once, never "No matching files". */
@@ -217,22 +233,25 @@ export function FindFiles(): React.JSX.Element {
     setOpen(false);
   }, []);
 
-  // The absolute path Enter would open: the first (top-ranked) hit, joined to ITS
-  // OWN root, or null when there is nothing to open. Derived once so the key
-  // handler is a single branch.
-  const firstHit = result && result.files.length > 0 ? result.files[0] : null;
-  const firstHitAbs = firstHit ? joinRoot(firstHit.root, firstHit.path) : null;
-
-  // Enter opens the first hit — the keyboard path to the same "open-and-close"
-  // the click gives.
+  // ↑↓ move the active row (clamped, no wrap; preventDefault keeps the caret still); Enter opens
+  // it under ITS OWN root, the same open-and-close a click gives. No hits: every key passes through.
   const onInputKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === "Enter" && firstHitAbs) {
+      const files = result?.files ?? [];
+      if (files.length === 0) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        openHit(firstHitAbs);
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        const index = Math.min(Math.max(activeIndex + step, 0), files.length - 1);
+        setActiveRow({ of: result, index });
+        scrollRowIntoView(listRef.current, index);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const hit = files[activeIndex];
+        openHit(joinRoot(hit.root, hit.path));
       }
     },
-    [firstHitAbs, openHit],
+    [result, activeIndex, openHit],
   );
 
   if (!open) return <></>;
@@ -274,15 +293,17 @@ export function FindFiles(): React.JSX.Element {
       </div>
 
       <div className="find-panel__scope">
-        <ScopeSelector value={effectiveScope} onChange={setScope} />
+        <ScopeSelector scope={scope} />
       </div>
 
       <FindFilesResults
-        hasRoot={scopeRoots.length > 0}
+        noRootText={scopeRoots.length > 0 ? null : scope.emptyText}
         loading={loading}
         stopped={stopped}
         error={error}
         result={result}
+        activeIndex={activeIndex}
+        listRef={listRef}
         onCancel={cancelSearch}
         onOpen={openHit}
       />
@@ -292,24 +313,29 @@ export function FindFiles(): React.JSX.Element {
 
 /** One state at a time (no root / searching / error / stopped / empty / no matches / results). */
 function FindFilesResults({
-  hasRoot,
+  noRootText,
   loading,
   stopped,
   error,
   result,
+  activeIndex,
+  listRef,
   onCancel,
   onOpen,
 }: {
-  hasRoot: boolean;
+  /** Set when there is nothing to search: what to say instead. */
+  noRootText: string | null;
   loading: boolean;
   stopped: boolean;
   error: string | null;
   result: MergedFilesResult | null;
+  activeIndex: number;
+  listRef: React.RefObject<HTMLUListElement | null>;
   onCancel: () => void;
   onOpen: (abs: string) => void;
 }): React.JSX.Element {
-  if (!hasRoot) {
-    return <div className="find-panel__status">Open a folder to search.</div>;
+  if (noRootText !== null) {
+    return <div className="find-panel__status">{noRootText}</div>;
   }
   if (loading) {
     // The Stop control sits WITH the spinner: it exists only while there is
@@ -364,13 +390,15 @@ function FindFilesResults({
           Showing the first {result.files.length} files — narrow the search to see more.
         </div>
       )}
-      <ul className="find-files">
-        {result.files.map((hit: RootedFileHit) => (
+      <ul className="find-files" ref={listRef}>
+        {result.files.map((hit: RootedFileHit, i) => (
           <li key={`${hit.root} ${hit.path}`}>
+            {/* No hover handler: only ↑↓ move the active row, so the mouse never fights the keys. */}
             <button
               type="button"
-              className="find-file"
+              className={`find-file${i === activeIndex ? " find-file--active" : ""}`}
               data-testid="find-file-hit"
+              aria-current={i === activeIndex ? "true" : undefined}
               onClick={() => onOpen(joinRoot(hit.root, hit.path))}
             >
               {/* With ≥2 roots, tag the row with its repo so hits are distinguishable. */}

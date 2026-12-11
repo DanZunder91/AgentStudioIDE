@@ -163,6 +163,37 @@ mod tests {
         );
     }
 
+    /// The Directory scope's case: a whole-workspace search prunes a gitignored `repos/`, but a
+    /// search rooted inside it finds its files, and that repo's own ignore rules still apply.
+    #[test]
+    fn a_root_inside_an_ignored_directory_is_searched() {
+        let t = Tree::new("ignored-root");
+        t.write(".gitignore", "repos/\n");
+        t.write("README.md", "");
+        t.write("repos/herald/.gitignore", "node_modules/\n");
+        t.write("repos/herald/src/retry.ts", "");
+        t.write("repos/herald/node_modules/dep/index.js", "");
+
+        assert!(
+            !t.walked(None).iter().any(|f| f.starts_with("repos/")),
+            "the workspace-wide walk prunes the ignored repos/"
+        );
+        let inner = t.0.join("repos").join("herald");
+        let mut files: Vec<String> = walk_files(&inner, None)
+            .map(|p| {
+                p.strip_prefix(&inner)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![".gitignore".to_string(), "src/retry.ts".to_string()]
+        );
+    }
+
     /// A root-level dotfile is listed whatever `hidden` is; only descending into a dot-directory
     /// pins `hidden(false)`.
     #[test]

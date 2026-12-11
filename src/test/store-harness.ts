@@ -58,6 +58,9 @@ export function resetStore(): void {
     s.lspReferences = null;
     s.shortcutsOpen = false;
     s.findInFilesOpen = false;
+    s.findScopeMode = "module";
+    s.findDirectory = null;
+    s.findRecentDirs = [];
     s.rightRailTab = "files";
     s.leftRailCollapsed = false;
     s.rightRailCollapsed = false;

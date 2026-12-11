@@ -41,6 +41,8 @@ import { opensInExternalBrowser, reloadFromDisk } from "../editor";
 // The diagnostics log (bridge.ts's idiom): the inline note is what the user
 // reads, and this is what survives in the Logs panel with Rust's error code on it.
 import { logError, logWarn } from "../logs";
+import { openFindFileInDirectory, openFindInDirectory } from "../find/openInDirectory";
+import { shiftChord } from "../shortcuts/shortcuts";
 import {
   cachedBrowsers,
   openInBrowser,
@@ -945,9 +947,9 @@ function WorkspaceTreeView({
     ];
   };
 
-  /** Context-menu items via the existing create/rename/delete flows: root (create), dir (create
-   * inside, Rename, Delete), file (create in parent, Git, Rename, Delete); HTML files lead with
-   * Open in Browser. Delete stays last. */
+  /** Context-menu items via the existing flows: root (create), dir (Find in / Find File in
+   * Directory, create inside, Rename, Delete), file (create in parent, Git, Rename, Delete); HTML
+   * files lead with Open in Browser. Delete stays last. */
   const menuItems = (entry: FsEntry | null): ContextMenuItem[] => {
     const dir = entry === null ? root : entry.isDir ? entry.path : parentPath(entry.path);
     const create: ContextMenuItem[] = [
@@ -955,6 +957,21 @@ function WorkspaceTreeView({
       { label: "New Folder", onSelect: () => startCreate(dir, "dir") },
     ];
     if (entry === null) return create;
+    const find: ContextMenuItem[] = entry.isDir
+      ? [
+          {
+            label: "Find in Directory…",
+            shortcut: shiftChord("F"),
+            onSelect: () => openFindInDirectory(entry.path),
+          },
+          {
+            label: "Find File in Directory…",
+            shortcut: shiftChord("O"),
+            onSelect: () => openFindFileInDirectory(entry.path),
+          },
+          { separator: true },
+        ]
+      : [];
     const browser: ContextMenuItem[] =
       !entry.isDir && opensInExternalBrowser(entry.path)
         ? [...browserGroup(entry), { separator: true }]
@@ -963,6 +980,7 @@ function WorkspaceTreeView({
       ? []
       : [{ separator: true }, gitSubmenu(entry)];
     return [
+      ...find,
       ...browser,
       ...create,
       ...git,

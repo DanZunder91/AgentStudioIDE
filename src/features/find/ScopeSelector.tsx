@@ -1,11 +1,13 @@
-/** The shared Workspace + Folder scope picker for both find overlays. Controlled: the parent owns
- * the scope; the store only feeds the dropdown options. `useScope` below is the shared wiring. */
+/** The scope picker both find overlays share: Module (one open root, or all) or Directory (any
+ * folder by path, seeded from the module). Tab, path and recents live in the store, so they
+ * outlive a close and are shared; the module pick is per overlay and per open, as before. */
 
+import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 
-import { useAppStore, workspaceRoots } from "../../app/store";
-import type { FsEntry } from "../../app/types";
-import { joinPath } from "../../lib/paths";
+import { useAppStore, workspaceRoots, type FindScopeMode } from "../../app/store";
+import { useHomeDir } from "../../lib/homeDir";
+import { joinPath, trimTrailingSeparators } from "../../lib/paths";
 import { getTerminalMeta } from "../terminal";
 import { readDir } from "../workspace/workspaceIpc";
 import {
@@ -15,16 +17,13 @@ import {
   type TerminalCwdLookup,
 } from "./contextScope";
 
-/** "All workspaces": search every open root. The leading space keeps it from colliding with a
- * real path; it locks the Folder box to "All". */
+/** "All modules": search every open root. The leading space keeps it from colliding with a real
+ * path. */
 export const ALL_WORKSPACES = " all";
 
-/** The scope the overlays search under: a workspace root + an optional subfolder. */
+/** The Module tab's pick: an open root, `ALL_WORKSPACES`, or null until one is open. */
 export interface ScopeValue {
-  /** Absolute workspace root, `ALL_WORKSPACES`, or null until one is open. */
   workspace: string | null;
-  /** A subfolder NAME under `workspace`, or "" for the whole workspace. */
-  folder: string;
 }
 
 /** Last path segment — a root's display label. Tolerates trailing / both separators. */
@@ -47,10 +46,25 @@ export function workspaceOptions(primary: string | null, roots: readonly string[
   return out;
 }
 
-/** The workspace, or `workspace/folder` in its own separator; null with no workspace open. */
-export function scopeRootOf(value: ScopeValue): string | null {
-  if (!value.workspace) return null;
-  return value.folder === "" ? value.workspace : joinPath(value.workspace, value.folder);
+/** The Directory field's text as a path: `~` expanded once the home folder is known, trailing
+ * separators dropped (not the root's own). "" stays "". */
+export function directoryPath(text: string, home: string | null): string {
+  const t = text.trim();
+  if (t === "") return "";
+  let path = t;
+  if (home !== null && (t === "~" || t.startsWith("~/") || t.startsWith("~\\"))) {
+    path = t === "~" ? home : joinPath(home, t.slice(2));
+  }
+  return trimTrailingSeparators(path);
+}
+
+/** A `read_dir` refusal as the Directory field states it. */
+export function describeDirError(reason: unknown): string {
+  const msg = String(reason);
+  if (msg.includes("does not exist")) return "No such folder.";
+  if (msg.includes("outside the allowed")) return "That folder is not inside an open project.";
+  if (msg.includes("not a directory")) return "That path is a file, not a folder.";
+  return msg;
 }
 
 /** A plain terminal's PTY spawn cwd (`TerminalMeta.cwd`), null before it opens; a live `cd` is
@@ -67,31 +81,57 @@ useAppStore.subscribe((s) => {
   contextMemory = rememberContextTab(contextMemory, s);
 });
 
-/** Shared scope state. Defaults to the open root owning the focused tab (else the last such tab,
- * else the primary), resolved once per closed→open edge so clicks elsewhere never switch it; that
- * edge also drops the user's pick. Closed, it resolves nothing. Without `open`: once, on mount. */
-export interface Scope {
-  scope: ScopeValue;
-  effectiveScope: ScopeValue;
-  /** One resolved root; null with no workspace or under "All workspaces" (see `scopeRoots`). */
-  scopeRoot: string | null;
-  /** Roots a search fans out over (one search each, in parallel): all open roots, or the one. */
-  scopeRoots: string[];
-  /** True when the scope is `ALL_WORKSPACES` — search across every open root. */
-  isAll: boolean;
-  setScope: (value: ScopeValue) => void;
+/** Typing settles this long before the path is checked, so a half-typed path is never searched. */
+export const DIR_CHECK_MS = 150;
+
+/** One checked path: `error` null means it is a folder `read_dir` accepts. */
+interface DirCheck {
+  path: string;
+  error: string | null;
 }
 
-const UNPINNED: ScopeValue = { workspace: null, folder: "" };
+export interface Scope {
+  mode: FindScopeMode;
+  /** The Module tab's value: the user's pick this open, else the context default. */
+  effectiveScope: ScopeValue;
+  /** The Module dropdown's roots (primary first). */
+  modules: string[];
+  /** True when the Module tab is on "All modules". */
+  isAll: boolean;
+  /** Roots a search fans out over, one search each: every module, one module, or the directory.
+   * A bad path keeps the last good one, so its results stay up. */
+  scopeRoots: string[];
+  /** The Directory field: its text, and why the path cannot be searched (null when it can). */
+  directory: { text: string; error: string | null };
+  /** What the results area says while `scopeRoots` is empty. */
+  emptyText: string;
+  recentDirs: string[];
+  setMode: (mode: FindScopeMode) => void;
+  /** An explicit module pick; the Directory path restarts from it. */
+  pickModule: (workspace: string | null) => void;
+  setDirectoryText: (text: string) => void;
+  /** Enter / blur on the field: a path that checked out joins the recents. */
+  commitDirectory: () => void;
+  /** A recent or a folder-picker choice: set and remembered at once. */
+  chooseDirectory: (path: string) => void;
+}
 
+const UNPINNED: ScopeValue = { workspace: null };
+
+/** Module default: the open root owning the focused tab (else the last such tab, else the
+ * primary), resolved once per closed→open edge, which also drops the pick. Closed, resolves
+ * nothing. Without `open`: once, on mount. */
 export function useScope(open = true): Scope {
   const workspaceRoot = useAppStore((s) => s.workspaceRoot);
   const rootAgentIds = useAppStore((s) => s.rootAgentIds);
   const agents = useAppStore((s) => s.agents);
   const browseRoots = useAppStore((s) => s.browseRoots);
+  const mode = useAppStore((s) => s.findScopeMode);
+  const dirText = useAppStore((s) => s.findDirectory);
+  const recentDirs = useAppStore((s) => s.findRecentDirs);
+  const ui = useAppStore((s) => s.uiActions);
+  const home = useHomeDir();
 
-  // Every open root (primary + the multi-root union) — the "All workspaces" set,
-  // and the options the context default is chosen from.
   const allRoots = useMemo(
     () => workspaceOptions(workspaceRoot, workspaceRoots({ rootAgentIds, agents, browseRoots })),
     [workspaceRoot, rootAgentIds, agents, browseRoots],
@@ -121,108 +161,203 @@ export function useScope(open = true): Scope {
     (openedWith !== null && allRoots.includes(openedWith) ? openedWith : null) ??
     allRoots[0] ??
     null;
-
-  const effectiveScope: ScopeValue = {
-    workspace: scope.workspace ?? defaultWorkspace,
-    folder: scope.folder,
-  };
-
+  const effectiveScope: ScopeValue = { workspace: scope.workspace ?? defaultWorkspace };
   const isAll = effectiveScope.workspace === ALL_WORKSPACES;
-  const scopeRoot = isAll ? null : scopeRootOf(effectiveScope);
-  // Memoized so its reference is stable while the set is unchanged — the overlays
-  // list it in a debounced effect's deps, and a fresh array each render would
-  // re-fire the search every render.
-  const scopeRoots = useMemo(
-    () => (isAll ? allRoots : scopeRoot ? [scopeRoot] : []),
-    [isAll, allRoots, scopeRoot],
-  );
+  const moduleRoot = isAll ? null : effectiveScope.workspace;
 
-  return { scope, effectiveScope, scopeRoot, scopeRoots, isAll, setScope };
+  // Directory: each settled path is checked with `read_dir` before it is searched; until then
+  // (and after a failed check) the last path that passed stays searched, else the path as typed.
+  const candidate = directoryPath(dirText ?? "", home);
+  const [check, setCheck] = useState<DirCheck | null>(null);
+  const [lastGood, setLastGood] = useState<string | null>(null);
+  const checked = check !== null && check.path === candidate;
+  const needsCheck = open && mode === "directory" && candidate !== "" && !checked;
+  useEffect(() => {
+    if (!needsCheck) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      readDir(candidate).then(
+        () => {
+          if (!live) return;
+          setCheck({ path: candidate, error: null });
+          setLastGood(candidate);
+        },
+        (reason: unknown) => {
+          if (live) setCheck({ path: candidate, error: describeDirError(reason) });
+        },
+      );
+    }, DIR_CHECK_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [needsCheck, candidate]);
+
+  const dirRoot =
+    checked && check.error === null ? candidate : (lastGood ?? (checked ? null : candidate || null));
+  const dirError = checked ? check.error : null;
+
+  // Memoized so its reference is stable while the set is unchanged — the overlays list it in a
+  // debounced effect's deps, and a fresh array each render would re-fire the search every render.
+  const scopeRoots = useMemo(() => {
+    if (mode === "directory") return dirRoot ? [dirRoot] : [];
+    return isAll ? allRoots : moduleRoot ? [moduleRoot] : [];
+  }, [mode, dirRoot, isAll, allRoots, moduleRoot]);
+
+  return {
+    mode,
+    effectiveScope,
+    modules: allRoots,
+    isAll,
+    scopeRoots,
+    directory: { text: dirText ?? "", error: dirError },
+    emptyText: mode === "directory" ? "Type a folder path to search in." : "Open a folder to search.",
+    recentDirs,
+    setMode: (next) => {
+      ui.setFindScopeMode(next);
+      // First visit: start from the module on screen ("All modules": the first one).
+      if (next === "directory" && (dirText ?? "") === "") {
+        const seed = moduleRoot ?? allRoots[0] ?? null;
+        if (seed !== null) ui.setFindDirectory(seed);
+      }
+    },
+    pickModule: (workspace) => {
+      setScope({ workspace });
+      if (workspace !== null && workspace !== ALL_WORKSPACES) ui.setFindDirectory(workspace);
+    },
+    setDirectoryText: (text) => ui.setFindDirectory(text),
+    commitDirectory: () => {
+      if (checked && check.error === null) ui.rememberFindDir(candidate);
+    },
+    chooseDirectory: (path) => {
+      ui.setFindDirectory(path);
+      ui.rememberFindDir(path);
+    },
+  };
 }
 
-export function ScopeSelector({
-  value,
-  onChange,
-}: {
-  value: ScopeValue;
-  onChange: (value: ScopeValue) => void;
-}): React.JSX.Element {
-  // The workspace list — the primary root plus the multi-root union.
-  const workspaceRoot = useAppStore((s) => s.workspaceRoot);
-  const rootAgentIds = useAppStore((s) => s.rootAgentIds);
-  const agents = useAppStore((s) => s.agents);
-  const browseRoots = useAppStore((s) => s.browseRoots);
-  const options = useMemo(
-    () => workspaceOptions(workspaceRoot, workspaceRoots({ rootAgentIds, agents, browseRoots })),
-    [workspaceRoot, rootAgentIds, agents, browseRoots],
-  );
+const MODES: { mode: FindScopeMode; label: string }[] = [
+  { mode: "module", label: "Module" },
+  { mode: "directory", label: "Directory" },
+];
 
-  // Reloaded per workspace; a superseded/failed read leaves it empty (guarded by `cancelled`). No
-  // workspace resolves [] asynchronously, so the effect never sets state synchronously.
-  const [subdirs, setSubdirs] = useState<FsEntry[]>([]);
-  useEffect(() => {
-    // "All workspaces" reads no directory (its Folder box is locked to "All").
-    const ws = value.workspace === ALL_WORKSPACES ? null : value.workspace;
-    let cancelled = false;
-    const settle = (dirs: FsEntry[]) => {
-      if (!cancelled) setSubdirs(dirs);
-    };
-    const load = ws ? readDir(ws) : Promise.resolve<FsEntry[]>([]);
-    load.then(
-      (entries) => settle(entries.filter((e) => e.isDir)),
-      () => settle([]),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [value.workspace]);
-
-  // "All workspaces" locks the Folder box (there is no one subfolder across many
-  // repos), showing a single disabled "All".
-  const isAll = value.workspace === ALL_WORKSPACES;
-
+export function ScopeSelector({ scope }: { scope: Scope }): React.JSX.Element {
   return (
-    <div className="find-scope">
-      <select
-        className="find-scope__select"
-        aria-label="Search workspace"
-        value={value.workspace ?? ""}
-        onChange={(e) => onChange({ workspace: e.target.value || null, folder: "" })}
+    <>
+      <div className="find-scope">
+        <div className="find-scope__modes" role="radiogroup" aria-label="Search in">
+          {MODES.map(({ mode, label }) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={scope.mode === mode}
+              className={
+                scope.mode === mode ? "find-scope__mode find-scope__mode--on" : "find-scope__mode"
+              }
+              onClick={() => scope.setMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {scope.mode === "module" ? <ModuleSelect scope={scope} /> : <DirectoryField scope={scope} />}
+      </div>
+      {scope.mode === "directory" && scope.directory.error !== null && (
+        <p className="find-scope__error" role="alert" data-testid="find-scope-error">
+          {scope.directory.error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ModuleSelect({ scope }: { scope: Scope }): React.JSX.Element {
+  return (
+    <select
+      className="find-scope__select"
+      aria-label="Module"
+      value={scope.effectiveScope.workspace ?? ""}
+      onChange={(e) => scope.pickModule(e.target.value || null)}
+    >
+      {scope.modules.length === 0 ? (
+        <option value="">No folder open</option>
+      ) : (
+        <>
+          {/* First, before the individual roots: the fan-out over every root. */}
+          <option value={ALL_WORKSPACES}>All modules</option>
+          {scope.modules.map((path) => (
+            <option key={path} value={path}>
+              {folderName(path)}
+            </option>
+          ))}
+        </>
+      )}
+    </select>
+  );
+}
+
+function DirectoryField({ scope }: { scope: Scope }): React.JSX.Element {
+  const [recentOpen, setRecentOpen] = useState(false);
+  const { text, error } = scope.directory;
+  const choose = (path: string) => {
+    setRecentOpen(false);
+    scope.chooseDirectory(path);
+  };
+  const browse = () => {
+    // No dialog capability (a torn-off window) or a cancel: nothing changes.
+    openFolderDialog({ directory: true, multiple: false, defaultPath: text || undefined }).then(
+      (picked) => {
+        if (typeof picked === "string") choose(picked);
+      },
+      () => {},
+    );
+  };
+  return (
+    <div className="find-scope__dir">
+      <input
+        className="find-scope__dir-input"
+        aria-label="Directory"
+        aria-invalid={error !== null}
+        spellCheck={false}
+        autoComplete="off"
+        value={text}
+        placeholder="Folder path"
+        onChange={(e) => scope.setDirectoryText(e.target.value)}
+        onBlur={scope.commitDirectory}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") scope.commitDirectory();
+        }}
+      />
+      <button
+        type="button"
+        className="find-scope__dir-btn"
+        aria-label="Recent directories"
+        aria-expanded={recentOpen}
+        disabled={scope.recentDirs.length === 0}
+        onClick={() => setRecentOpen((v) => !v)}
       >
-        {options.length === 0 ? (
-          <option value="">No folder open</option>
-        ) : (
-          <>
-            {/* First, before the individual roots: the fan-out over every root. */}
-            <option value={ALL_WORKSPACES}>All workspaces</option>
-            {options.map((path) => (
-              <option key={path} value={path}>
-                {folderName(path)}
-              </option>
-            ))}
-          </>
-        )}
-      </select>
-      <select
-        className="find-scope__select"
-        aria-label="Search folder"
-        value={value.folder}
-        disabled={isAll}
-        onChange={(e) => onChange({ workspace: value.workspace, folder: e.target.value })}
+        ▾
+      </button>
+      <button
+        type="button"
+        className="find-scope__dir-btn"
+        aria-label="Choose a folder"
+        onClick={browse}
       >
-        {isAll ? (
-          <option value="">All</option>
-        ) : (
-          <>
-            <option value="">Whole workspace</option>
-            {subdirs.map((dir) => (
-              <option key={dir.path} value={dir.name}>
-                {dir.name}
-              </option>
-            ))}
-          </>
-        )}
-      </select>
+        …
+      </button>
+      {recentOpen && (
+        <ul className="find-scope__recents" role="listbox" aria-label="Recent directories">
+          {scope.recentDirs.map((path) => (
+            <li key={path} role="option" aria-selected={path === text}>
+              <button type="button" className="find-scope__recent" onClick={() => choose(path)}>
+                {path}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

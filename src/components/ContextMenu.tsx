@@ -8,7 +8,14 @@ import "./contextMenu.css";
 
 /** One entry in a `ContextMenu`: an action, a submenu, or a visual divider. */
 export type ContextMenuItem =
-  | { label: string; onSelect: () => void; disabled?: boolean; danger?: boolean }
+  | {
+      label: string;
+      onSelect: () => void;
+      disabled?: boolean;
+      danger?: boolean;
+      /** Display-only key hint (`⇧⌘F`), right-aligned and kept out of the accessible name. */
+      shortcut?: string;
+    }
   | { label: string; items: ContextMenuItem[]; disabled?: boolean }
   | { separator: true };
 
@@ -211,6 +218,7 @@ function MenuSurface({ items, x, y, onClose, ariaLabel, anchor, onDismiss }: Men
         const subItems = isSubmenu(item) ? item.items : null;
         const onSelect = isSubmenu(item) ? null : item.onSelect;
         const danger = !isSubmenu(item) && item.danger === true;
+        const shortcut = isSubmenu(item) ? null : (item.shortcut ?? null);
         const disabled = item.disabled === true;
         // The parent button of THIS row's open child, or null when it is closed.
         // One expression, so "is it open?" and "what does it hang off?" can never
@@ -227,7 +235,7 @@ function MenuSurface({ items, x, y, onClose, ariaLabel, anchor, onDismiss }: Men
               }}
               type="button"
               role="menuitem"
-              className={`context-menu__item${danger ? " is-danger" : ""}${subItems !== null ? " has-submenu" : ""}`}
+              className={`context-menu__item${danger ? " is-danger" : ""}${subItems !== null ? " has-submenu" : ""}${shortcut !== null ? " has-shortcut" : ""}`}
               disabled={disabled}
               tabIndex={i === activeIndex ? 0 : -1}
               aria-haspopup={subItems !== null ? "menu" : undefined}
@@ -247,6 +255,11 @@ function MenuSurface({ items, x, y, onClose, ariaLabel, anchor, onDismiss }: Men
               }}
             >
               {item.label}
+              {shortcut !== null && (
+                <span className="context-menu__shortcut" aria-hidden="true">
+                  {shortcut}
+                </span>
+              )}
               {subItems !== null && (
                 <span className="context-menu__chevron" aria-hidden="true">
                   ▸

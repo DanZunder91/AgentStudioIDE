@@ -65,6 +65,14 @@ vi.mock("./browserIpc", async (importActual) => {
   return { ...actual, ...browserIpc };
 });
 
+// The tree's contract is "ask for a search scoped to this folder"; how the overlays honour it
+// belongs to the find feature, so both openers are spies here.
+const findDir = vi.hoisted(() => ({
+  openFindInDirectory: vi.fn(),
+  openFindFileInDirectory: vi.fn(),
+}));
+vi.mock("../find/openInDirectory", () => findDir);
+
 import { useAppStore } from "../../app/store";
 import {
   asAgentId,
@@ -194,11 +202,25 @@ beforeEach(() => {
   // The diagnostics log is a module singleton shared with every other suite;
   // a leaked line would make a "did we log it?" assertion pass for free.
   useLogStore.getState().clear();
+  findDir.openFindInDirectory.mockClear();
+  findDir.openFindFileInDirectory.mockClear();
 });
 
 afterEach(() => {
   cleanup();
+  // `onPlatform`'s own-property overrides; deleting them re-exposes jsdom's prototype getters.
+  Reflect.deleteProperty(navigator, "userAgent");
+  Reflect.deleteProperty(navigator, "platform");
 });
+
+/** Pin the OS `isMac()` resolves (it reads the user agent), so shortcut labels never follow the
+ * host running the suite. */
+const onPlatform = (os: "mac" | "windows") => {
+  const mac = os === "mac";
+  const ua = mac ? "Mozilla/5.0 (Macintosh; Intel Mac OS X)" : "Mozilla/5.0 (Windows NT 10.0)";
+  Object.defineProperty(navigator, "userAgent", { value: ua, configurable: true });
+  Object.defineProperty(navigator, "platform", { value: mac ? "MacIntel" : "Win32", configurable: true });
+};
 
 describe("WorkspaceTree — multi-root shell", () => {
   it("shows the 'Open a folder' empty state — and reads nothing — with no roots", () => {
@@ -1543,6 +1565,82 @@ describe("WorkspaceTree — right-click context menu", () => {
     expect(workspaceIpc.createFile).toHaveBeenCalledWith("/w/src/y.ts");
   });
 
+  /** The menu's rows in DOM order with a separator as "—", so the dividers are pinned too. */
+  const menuLayout = () =>
+    Array.from(menu().children).map((el) =>
+      el.getAttribute("role") === "separator" ? "—" : el.querySelector('[role="menuitem"]')!.textContent,
+    );
+
+  it("a FOLDER row leads with the two directory searches, then a divider, then create", async () => {
+    onPlatform("mac");
+    serve({ "/w": [dir("src", "/w/src")] });
+    openRoot("/w");
+    render(<WorkspaceTree />);
+    await screen.findByText("src");
+
+    rightClick(nodeByPath("ws-dir", "/w/src"));
+
+    // textContent carries the key hint; macOS menus print Shift before Command.
+    expect(menuLayout()).toEqual([
+      "Find in Directory…⇧⌘F",
+      "Find File in Directory…⇧⌘O",
+      "—",
+      "New File",
+      "New Folder",
+      "—",
+      "Rename",
+      "Delete",
+    ]);
+    // The hint is display-only: the accessible name is the label alone.
+    expect(within(menu()).getByRole("menuitem", { name: "Find in Directory…" })).toBeInTheDocument();
+    expect(within(menu()).getByRole("menuitem", { name: "Find File in Directory…" })).toBeInTheDocument();
+  });
+
+  it("spells the folder-search hints Ctrl+Shift+F / Ctrl+Shift+O off macOS", async () => {
+    onPlatform("windows");
+    serve({ "/w": [dir("src", "/w/src")] });
+    openRoot("/w");
+    render(<WorkspaceTree />);
+    await screen.findByText("src");
+
+    rightClick(nodeByPath("ws-dir", "/w/src"));
+
+    expect(menuNames().slice(0, 2)).toEqual([
+      "Find in Directory…Ctrl+Shift+F",
+      "Find File in Directory…Ctrl+Shift+O",
+    ]);
+  });
+
+  /** A nested folder, so the asserted path cannot be the root's by accident. */
+  const openNestedFolderMenu = async () => {
+    serve({ "/w": [dir("src", "/w/src")], "/w/src": [dir("lib", "/w/src/lib")] });
+    openRoot("/w");
+    render(<WorkspaceTree />);
+    await userEvent.setup().click(await screen.findByText("src"));
+    await screen.findByText("lib");
+    rightClick(nodeByPath("ws-dir", "/w/src/lib"));
+  };
+
+  it("Find in Directory… opens Find in Files at THAT folder's absolute path, and closes the menu", async () => {
+    await openNestedFolderMenu();
+    await clickItem("Find in Directory…");
+
+    expect(findDir.openFindInDirectory).toHaveBeenCalledTimes(1);
+    expect(findDir.openFindInDirectory).toHaveBeenCalledWith("/w/src/lib");
+    expect(findDir.openFindFileInDirectory).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("Find File in Directory… opens Find File at THAT folder's absolute path, and closes the menu", async () => {
+    await openNestedFolderMenu();
+    await clickItem("Find File in Directory…");
+
+    expect(findDir.openFindFileInDirectory).toHaveBeenCalledTimes(1);
+    expect(findDir.openFindFileInDirectory).toHaveBeenCalledWith("/w/src/lib");
+    expect(findDir.openFindInDirectory).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("right-clicking the root's empty space offers create-only (no Rename/Delete)", async () => {
     serve({ "/w": [file("a.ts", "/w/a.ts")] });
     openRoot("/w");
@@ -1737,6 +1835,7 @@ describe("WorkspaceTree — Git submenu (compare / revert)", () => {
   });
 
   it("offers NO Git submenu on a FOLDER row — this slice is per-file", async () => {
+    onPlatform("mac");
     serve({ "/w": [dir("src", "/w/src")] });
     openRoot("/w");
     render(<WorkspaceTree />);
@@ -1747,6 +1846,8 @@ describe("WorkspaceTree — Git submenu (compare / revert)", () => {
 
     expect(within(rootMenu()).queryByRole("menuitem", { name: "Git" })).toBeNull();
     expect(within(rootMenu()).getAllByRole("menuitem").map((b) => b.textContent)).toEqual([
+      "Find in Directory…⇧⌘F",
+      "Find File in Directory…⇧⌘O",
       "New File",
       "New Folder",
       "Rename",
