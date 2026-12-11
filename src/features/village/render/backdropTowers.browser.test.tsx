@@ -15,6 +15,7 @@ import type { Camera } from "./camera";
 import { paintCityBackdrop, paintCityNight, skylineFaceAt } from "./city";
 import { landmarkCrown, landmarkMask, landmarksFor, placeLandmarks } from "./landmarks";
 import { sx, sy } from "./paint";
+import { perfBound } from "../../../test/perfBound";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -261,8 +262,8 @@ describe("the layer's frame cost (the real-shaped city)", () => {
         const lights = median(nightPass) - without({ lights: true }, () => median(nightPass));
         results.push(`${label} (zoom ${cam.zoom}), ${phase}: the day pass alone ${layer.toFixed(3)} ms, + ${day.toFixed(3)} ms to the backdrop, + ${lights.toFixed(3)} ms to the night pass`);
         // A loose bound (the budget is 0.5 ms each at Fit, measured in the PR): a busy machine must not flake it.
-        expect(layer).toBeLessThan(3);
-        expect(lights).toBeLessThan(3);
+        expect(layer).toBeLessThan(perfBound(3));
+        expect(lights).toBeLessThan(perfBound(3));
       }
     }
     console.log(`[towers frame cost]\n${results.join("\n")}`);

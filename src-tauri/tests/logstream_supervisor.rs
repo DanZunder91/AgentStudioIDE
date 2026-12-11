@@ -178,7 +178,9 @@ async fn a_bound_session_suppresses_its_terminal_until_it_ends() {
     sup.write(id.clone(), b"echo pre-$((6*7))\n".to_vec())
         .await
         .unwrap();
-    wait_for_line(&hub, "pre-42 logged", |l| l.text == "pre-42").await;
+    // Typed before the shell's first prompt, the output can share its line ("$ pre-42" on dash);
+    // `ends_with` still can't match the echoed `echo pre-$((6*7))`.
+    wait_for_line(&hub, "pre-42 logged", |l| l.text.ends_with("pre-42")).await;
     assert_eq!(hub.is_suppressed(&id), Some(false));
 
     sup.deliver_hook(id.clone(), hook_payload("SessionStart", "sess-log-1", None));
@@ -218,7 +220,7 @@ async fn a_bound_session_suppresses_its_terminal_until_it_ends() {
     sup.write(id.clone(), b"echo post-$((6*7))\n".to_vec())
         .await
         .unwrap();
-    wait_for_line(&hub, "post-42 logged", |l| l.text == "post-42").await;
+    wait_for_line(&hub, "post-42 logged", |l| l.text.ends_with("post-42")).await;
 
     sup.close(id.clone()).await.unwrap();
     wait_for_line(&hub, "the closed line", |l| {

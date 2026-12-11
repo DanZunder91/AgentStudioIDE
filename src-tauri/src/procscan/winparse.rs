@@ -63,8 +63,10 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 /// UTF-16LE bytes → a string (lossy; an odd trailing byte is dropped).
 pub fn utf16le(b: &[u8]) -> String {
     let units: Vec<u16> = b
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     String::from_utf16_lossy(&units)
 }
@@ -303,8 +305,10 @@ pub fn env_units_at(params: u64, read: Reader<'_>) -> Option<Vec<u16>> {
     let bytes = read(ptr, usize::try_from(size).ok()?)?;
     Some(
         bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect(),
     )
 }
@@ -431,11 +435,8 @@ pub fn sid_string(b: &[u8]) -> Option<String> {
         let v = u64::from_be_bytes([0, 0, auth[0], auth[1], auth[2], auth[3], auth[4], auth[5]]);
         format!("S-{}-{v}", b[0])
     };
-    for sub in b[8..].chunks_exact(4) {
-        out.push_str(&format!(
-            "-{}",
-            u32::from_le_bytes([sub[0], sub[1], sub[2], sub[3]])
-        ));
+    for sub in b[8..].as_chunks::<4>().0 {
+        out.push_str(&format!("-{}", u32::from_le_bytes(*sub)));
     }
     Some(out)
 }
