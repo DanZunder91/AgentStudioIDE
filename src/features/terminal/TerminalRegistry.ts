@@ -29,6 +29,8 @@ import { spawnAgent } from "../fleet/fleetIpc";
 import { runtimeMeta } from "../fleet/runtimes";
 import { urlOpen } from "../git/gitIpc";
 import type { SearchUiOptions } from "./find/searchModel";
+import { installGlyphRecovery } from "./glyphRecovery";
+import type { GlyphRecovery, RecoveryReason } from "./glyphRecovery";
 import { mountRenderer } from "./renderer";
 import type { RendererHandle } from "./renderer";
 import { installSettleRepaint } from "./settleRepaint";
@@ -123,6 +125,25 @@ interface Entry {
 }
 
 const registry = new Map<TerminalId, Entry>();
+
+/** Installed with the first terminal, disposed with the last (glyphRecovery.ts). */
+let glyphRecovery: GlyphRecovery | null = null;
+
+/** The atlas is shared, so every WebGL terminal must drop its model and redraw, not just one;
+ * xterm's own `clearTextureAtlas` re-rasterises the glyphs and re-uploads the GPU pages. */
+function rebuildGlyphAtlases(reasons: RecoveryReason[]): void {
+  let rebuilt = 0;
+  for (const entry of registry.values()) {
+    if (entry.disposed || !entry.domOpened || entry.renderer?.kind !== "webgl") continue;
+    try {
+      entry.term.clearTextureAtlas();
+      rebuilt++;
+    } catch (err) {
+      console.warn(`[terminal ${entry.id}] glyph atlas rebuild failed`, err);
+    }
+  }
+  if (rebuilt > 0) console.info(`[terminal] rebuilt the glyph atlas of ${rebuilt} terminal(s): ${reasons.join(", ")}`);
+}
 
 let defaultCwd = ".";
 
@@ -419,7 +440,16 @@ function createEntry(terminalId: TerminalId, spawn: TerminalSpawnOptions): Entry
     dispose: () => container.removeEventListener("mousedown", focusOnPointerDown, { capture: true }),
   });
 
+  // xterm's restore re-acquires the SHARED atlas, which a sibling may still hold stale. The event
+  // does not bubble, hence capture.
+  const onContextRestored = (): void => glyphRecovery?.request("context-restored");
+  container.addEventListener("webglcontextrestored", onContextRestored, { capture: true });
+  entry.disposables.push({
+    dispose: () => container.removeEventListener("webglcontextrestored", onContextRestored, { capture: true }),
+  });
+
   registry.set(terminalId, entry);
+  glyphRecovery ??= installGlyphRecovery(rebuildGlyphAtlases);
   scheduleOpen(entry, spawn);
   return entry;
 }
@@ -640,6 +670,10 @@ function teardown(entry: Entry, killPty: boolean): void {
   const terminalId = entry.id;
   registry.delete(terminalId);
   configured.delete(terminalId);
+  if (registry.size === 0) {
+    glyphRecovery?.dispose();
+    glyphRecovery = null;
+  }
   if (entry.disposed) return;
   entry.disposed = true;
 

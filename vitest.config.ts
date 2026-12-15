@@ -130,6 +130,8 @@ export default defineConfig({
         // The settle repaint: a pure timer/listener unit
         // tested in jsdom; its real-xterm behaviour is browser-tier.
         "src/features/terminal/settleRepaint.ts",
+        // The glyph-atlas rebuild triggers (wake, show, restored context): same shape.
+        "src/features/terminal/glyphRecovery.ts",
         "src/features/editor/previewKinds.ts",
         "src/features/editor/ImageViewer.tsx",
         "src/features/editor/HtmlPreview.tsx",
