@@ -34,6 +34,7 @@ import { NetworkButton } from "./features/network";
 import { VillageButton } from "./features/village";
 import { PortabilityDialogs } from "./features/portability";
 import { SettingsMenu } from "./features/settings";
+import { SeparateViewsButton } from "./features/views/SeparateViewsButton";
 import {
   CloseTabShortcut,
   FindKeysShortcut,
@@ -110,6 +111,7 @@ export default function App() {
           >
             <PanelRightIcon />
           </button>
+          <SeparateViewsButton />
           <ApiRequestButton />
             <SequenceButton />
           {/* Opens the Claude metrics dashboard as a TAB (a

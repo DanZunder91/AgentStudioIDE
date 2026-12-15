@@ -17,6 +17,7 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      focusFollowsFilesOnly: true,
       defaultAgentRuntime: "agy",
       alwaysUseDefaultAgent: true,
       collapsedApiFolders: ["f-1"],
@@ -26,6 +27,9 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: ["/a"],
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
+      focusFollowsFilesOnly: true,
+      // Absent from what Rust sent, so defaulted off.
+      newViewPerFolder: false,
       defaultAgentRuntime: "agy",
       alwaysUseDefaultAgent: true,
       railGroupStyle: null,
@@ -44,6 +48,8 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: [],
       focusFollowsAgent: false,
+      focusFollowsFilesOnly: false,
+      newViewPerFolder: false,
       defaultAgentRuntime: null,
       alwaysUseDefaultAgent: false,
       railGroupStyle: null,
@@ -66,6 +72,8 @@ describe("loadLayoutPrefs", () => {
       collapsedFolders: [],
       collapsedRoots: ["/a"],
       focusFollowsAgent: false,
+      focusFollowsFilesOnly: false,
+      newViewPerFolder: false,
       defaultAgentRuntime: null,
       alwaysUseDefaultAgent: false,
       // …and one written before the project styles existed has no style (the store
@@ -81,6 +89,21 @@ describe("loadLayoutPrefs", () => {
       views: [],
       activeViewId: null,
     });
+  });
+
+  it("defaults focusFollowsFilesOnly to false when absent but focusFollowsAgent is present", async () => {
+    // A store written before the Files-only sub-option carried the master toggle alone.
+    invoke.mockResolvedValue({ folderOrder: [], focusFollowsAgent: true });
+    const prefs = await loadLayoutPrefs();
+    expect(prefs.focusFollowsFilesOnly).toBe(false);
+    expect(prefs.focusFollowsAgent).toBe(true);
+  });
+
+  it("keeps a persisted focusFollowsFilesOnly true through load, even with the follow off", async () => {
+    invoke.mockResolvedValue({ folderOrder: [], focusFollowsFilesOnly: true });
+    const prefs = await loadLayoutPrefs();
+    expect(prefs.focusFollowsFilesOnly).toBe(true);
+    expect(prefs.focusFollowsAgent).toBe(false);
   });
 
   it("returns the persisted center layout — views, names, splits and all", async () => {
@@ -122,6 +145,34 @@ describe("loadLayoutPrefs", () => {
     const prefs = await loadLayoutPrefs();
     expect(prefs.views).toEqual(views);
     expect(prefs.activeViewId).toBe("v-2");
+  });
+
+  it("defaults newViewPerFolder to false when absent, and keeps a persisted true", async () => {
+    invoke.mockResolvedValue({ folderOrder: [] });
+    expect((await loadLayoutPrefs()).newViewPerFolder).toBe(false);
+    invoke.mockResolvedValue({ folderOrder: [], newViewPerFolder: true });
+    expect((await loadLayoutPrefs()).newViewPerFolder).toBe(true);
+  });
+
+  it("keeps a view's project through load, and adds none to a hand-made view", async () => {
+    const layout = { type: "leaf" as const, terminals: [], activeTerminalId: null };
+    const views = [
+      { id: "v-1", name: "View 1", layout },
+      { id: "v-2", name: "web", layout, project: "/w/web" },
+    ];
+    invoke.mockResolvedValue({ views, activeViewId: "v-2" });
+    const prefs = await loadLayoutPrefs();
+    expect(prefs.views).toEqual(views);
+    expect(prefs.views?.[0]).not.toHaveProperty("project");
+  });
+
+  it("EMPTY_LAYOUT_PREFS has new-view-per-folder off", () => {
+    expect(EMPTY_LAYOUT_PREFS.newViewPerFolder).toBe(false);
+  });
+
+  it("EMPTY_LAYOUT_PREFS has the Files-only sub-option off", () => {
+    expect(EMPTY_LAYOUT_PREFS.focusFollowsFilesOnly).toBe(false);
+    expect(EMPTY_LAYOUT_PREFS.focusFollowsAgent).toBe(false);
   });
 
   it("defaults every field when the payload is an empty object", async () => {
@@ -175,6 +226,13 @@ describe("saveLayoutPrefs", () => {
     expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
   });
 
+  it("round-trips focusFollowsFilesOnly through the save blob", async () => {
+    invoke.mockResolvedValue(undefined);
+    const prefs = { ...EMPTY_LAYOUT_PREFS, focusFollowsAgent: true, focusFollowsFilesOnly: true };
+    await saveLayoutPrefs(prefs);
+    expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
+  });
+
   it("carries the center layout through the save blob verbatim", async () => {
     invoke.mockResolvedValue(undefined);
     const prefs = {
@@ -188,6 +246,25 @@ describe("saveLayoutPrefs", () => {
             terminals: [{ terminalId: "t-1", customTitle: "api" }],
             activeTerminalId: "t-1",
           },
+        },
+      ],
+      activeViewId: "v-1",
+    };
+    await saveLayoutPrefs(prefs);
+    expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
+  });
+
+  it("round-trips newViewPerFolder and a view's project through the save blob", async () => {
+    invoke.mockResolvedValue(undefined);
+    const prefs = {
+      ...EMPTY_LAYOUT_PREFS,
+      newViewPerFolder: true,
+      views: [
+        {
+          id: "v-1",
+          name: "web",
+          project: "/w/web",
+          layout: { type: "leaf" as const, terminals: [], activeTerminalId: null },
         },
       ],
       activeViewId: "v-1",

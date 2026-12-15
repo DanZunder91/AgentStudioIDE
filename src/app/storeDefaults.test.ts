@@ -13,7 +13,7 @@ const terminal = vi.hoisted(() => ({
 }));
 vi.mock("../features/terminal", () => terminal);
 
-import { useAppStore } from "./store";
+import { layoutPrefsBlob, useAppStore } from "./store";
 
 /** Boot state captured at MODULE LOAD, before any test body, so later tests can't disturb it. */
 const boot = useAppStore.getState();
@@ -71,6 +71,15 @@ describe("store boot defaults (pristine module registry)", () => {
     // A shipped behaviour choice, not bookkeeping: booting with this true would
     // make the Files tree jump whenever the agent selection changes.
     expect(boot.focusFollowsAgent).toBe(false);
+    // Its Files-only sub-option boots off too, and the persisted blob carries the key.
+    expect(boot.focusFollowsFilesOnly).toBe(false);
+    expect(layoutPrefsBlob(boot)).toHaveProperty("focusFollowsFilesOnly", false);
+    // Importing a folder keeps today's single view until the user opts in.
+    expect(boot.newViewPerFolder).toBe(false);
+    expect(layoutPrefsBlob(boot)).toHaveProperty("newViewPerFolder", false);
+    // The boot view is hand-made: no `project`, so no folder import can claim it.
+    expect(boot.views).toHaveLength(1);
+    expect(boot.views[0]).not.toHaveProperty("project");
     // Framed card until the user picks another style in Settings → Interface.
     expect(boot.railGroupStyle).toBe("card");
     // Summary until the user picks another usage layout in Settings → Interface → Usage.

@@ -18,6 +18,11 @@
   border-radius: 10px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
   color: var(--text);
+  /* A short window scrolls the menu instead of cutting its last items off; 48px clears the
+     34px titlebar and the 6px gap above, with a margin below. */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .settings-menu__row {
@@ -146,6 +151,19 @@
 
 .settings-menu__row--sub {
   margin-top: 8px;
+}
+
+/* A sub-row whose parent setting is off: its label drops to the hint colour (5.6:1 on the
+   surface) and no text goes fainter than that; only the switch itself fades. */
+.settings-menu__row--disabled .settings-menu__label {
+  cursor: default;
+}
+.settings-menu__row--disabled .settings-menu__label-text {
+  color: var(--text-dim);
+}
+.settings-menu__switch:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .settings-menu__segmented {

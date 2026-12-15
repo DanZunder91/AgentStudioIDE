@@ -143,6 +143,12 @@ export function SettingsMenu(): React.JSX.Element {
   const setFocusFollowsAgent = useAppStore(
     (s) => s.workspaceActions.setFocusFollowsAgent,
   );
+  const focusFollowsFilesOnly = useAppStore((s) => s.focusFollowsFilesOnly);
+  const setFocusFollowsFilesOnly = useAppStore(
+    (s) => s.workspaceActions.setFocusFollowsFilesOnly,
+  );
+  const newViewPerFolder = useAppStore((s) => s.newViewPerFolder);
+  const setNewViewPerFolder = useAppStore((s) => s.workspaceActions.setNewViewPerFolder);
   const setDefaultAgentRuntime = useAppStore(
     (s) => s.workspaceActions.setDefaultAgentRuntime,
   );
@@ -402,6 +408,53 @@ export function SettingsMenu(): React.JSX.Element {
               aria-checked={focusFollowsAgent}
               className="settings-menu__switch"
               onClick={() => setFocusFollowsAgent(!focusFollowsAgent)}
+            >
+              <span className="settings-menu__switch-knob" aria-hidden="true" />
+            </button>
+          </div>
+          {/* Always rendered, so turning the follow on or off never moves the rows below it;
+              while the follow is off it is disabled and dimmed. */}
+          <div
+            className={`settings-menu__row settings-menu__row--sub${
+              focusFollowsAgent ? "" : " settings-menu__row--disabled"
+            }`}
+          >
+            <label className="settings-menu__label" htmlFor="focus-follows-files-only">
+              <span className="settings-menu__label-text">Don&rsquo;t collapse other agents</span>
+              <span className="settings-menu__hint">
+                Only the Files tree collapses other folders and follows the agent&rsquo;s.
+              </span>
+            </label>
+            <button
+              type="button"
+              id="focus-follows-files-only"
+              role="switch"
+              aria-checked={focusFollowsFilesOnly}
+              disabled={!focusFollowsAgent}
+              className="settings-menu__switch"
+              data-testid="settings-focus-follows-files-only"
+              onClick={() => setFocusFollowsFilesOnly(!focusFollowsFilesOnly)}
+            >
+              <span className="settings-menu__switch-knob" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="settings-menu__separator" role="separator" />
+          <div className="settings-menu__row">
+            <label className="settings-menu__label" htmlFor="new-view-per-folder">
+              <span className="settings-menu__label-text">New view for each imported folder</span>
+              <span className="settings-menu__hint">
+                Opening a project folder gives it its own view, named after the folder.
+              </span>
+            </label>
+            <button
+              type="button"
+              id="new-view-per-folder"
+              role="switch"
+              aria-checked={newViewPerFolder}
+              className="settings-menu__switch"
+              data-testid="settings-new-view-per-folder"
+              onClick={() => setNewViewPerFolder(!newViewPerFolder)}
             >
               <span className="settings-menu__switch-knob" aria-hidden="true" />
             </button>

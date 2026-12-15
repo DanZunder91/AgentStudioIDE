@@ -58,6 +58,14 @@ pub struct PersistedView {
     pub id: String,
     pub name: String,
     pub layout: PersistedPane,
+    /// The project folder the view was made for; `None` (key omitted) for a hand-made view.
+    /// [`lenient`] because `views` is: without it one bad `project` would blank every view.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub project: Option<String>,
 }
 
 /// Deserialize `T`, or `T::default()` when present but wrong-shaped, so one malformed field
@@ -86,10 +94,18 @@ pub struct LayoutPrefs {
     /// Absolute folder paths the user collapsed in the right (Files) rail.
     #[serde(default)]
     pub collapsed_roots: Vec<String>,
-    /// Selecting an agent collapses every other Files-rail folder and expands its working dir.
+    /// Selecting an agent collapses every other folder in both rails and expands its working dir.
     /// Defaults to `false`.
     #[serde(default)]
     pub focus_follows_agent: bool,
+    /// Sub-option of [`Self::focus_follows_agent`]: the follow collapses in the Files rail only;
+    /// the Agents rail never collapses. [`lenient`]: bad → `false`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub focus_follows_files_only: bool,
+    /// Importing a folder gives it its own view (tagged via [`PersistedView::project`]).
+    /// [`lenient`]: bad → `false`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub new_view_per_folder: bool,
     /// `"card"`, `"well"`, `"divider"` or `"pinned"`. A string, not an enum: the frontend owns
     /// the list, so a newer style round-trips through an older build. [`lenient`]: bad → `None`.
     #[serde(default, deserialize_with = "lenient")]
@@ -232,8 +248,8 @@ mod tests {
         }
     }
 
-    /// Two views: a split one (two terminals side by side) and a
-    /// plain one — the shape that used to break restore.
+    /// Two views: a split one (two terminals side by side) made for a project, and a
+    /// plain hand-made one — the shape that used to break restore.
     fn views() -> Vec<PersistedView> {
         vec![
             PersistedView {
@@ -250,11 +266,13 @@ mod tests {
                         leaf(&["t-2"]),
                     ],
                 },
+                project: Some("/a".into()),
             },
             PersistedView {
                 id: "v-2".into(),
                 name: "Frontend".into(),
                 layout: leaf(&["t-3"]),
+                project: None,
             },
         ]
     }
@@ -265,6 +283,8 @@ mod tests {
             collapsed_folders: vec!["/b".into()],
             collapsed_roots: vec!["/a".into(), "/c".into()],
             focus_follows_agent: true,
+            focus_follows_files_only: true,
+            new_view_per_folder: true,
             rail_group_style: Some("well".into()),
             usage_footer_style: Some("tabs".into()),
             collapsed_api_folders: vec!["f-1".into(), "f-2".into()],
@@ -467,6 +487,133 @@ mod tests {
     }
 
     #[test]
+    fn focus_follows_files_only_round_trips_and_serializes_camel_case() {
+        let f = Fixture::new("ffo");
+        save(&f.store, &sample()).unwrap();
+        assert!(
+            load(&f.store).focus_follows_files_only,
+            "true survives a round-trip"
+        );
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            json.contains("\"focusFollowsFilesOnly\":true"),
+            "got: {json}"
+        );
+        assert!(
+            !json.contains("focus_follows_files_only"),
+            "must not leak snake_case: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_focus_follows_files_only_loads_it_as_false() {
+        // A store written before the sub-option existed: the follow still covers both rails.
+        let f = Fixture::new("ffo-old");
+        std::fs::write(
+            &f.store,
+            r#"{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true }"#,
+        )
+        .unwrap();
+        let prefs = load(&f.store);
+        assert!(!prefs.focus_follows_files_only);
+        assert_eq!(
+            prefs.folder_order,
+            vec!["/a".to_string(), "/b".to_string()],
+            "the rest of the file still loads"
+        );
+        assert!(
+            prefs.focus_follows_agent,
+            "the rest of the file still loads"
+        );
+    }
+
+    #[test]
+    fn a_malformed_focus_follows_files_only_degrades_to_false_without_wiping_the_rest() {
+        let f = Fixture::new("ffo-bad");
+        for junk in [r#""yes""#, "3", "[]", "null", r#"{"on":true}"#] {
+            let blob = format!(
+                r#"{{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true, "focusFollowsFilesOnly": {junk} }}"#
+            );
+            std::fs::write(&f.store, &blob).unwrap();
+            let prefs = load(&f.store);
+            assert!(
+                !prefs.focus_follows_files_only,
+                "bad value must read as false: {junk}"
+            );
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "bad focusFollowsFilesOnly must not wipe folderOrder: {junk}"
+            );
+            assert!(
+                prefs.focus_follows_agent,
+                "bad focusFollowsFilesOnly must not wipe focusFollowsAgent: {junk}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_view_per_folder_round_trips_and_serializes_camel_case() {
+        let f = Fixture::new("nvpf");
+        save(&f.store, &sample()).unwrap();
+        assert!(
+            load(&f.store).new_view_per_folder,
+            "true survives a round-trip"
+        );
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(json.contains("\"newViewPerFolder\":true"), "got: {json}");
+        assert!(
+            !json.contains("new_view_per_folder"),
+            "must not leak snake_case: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_new_view_per_folder_loads_it_as_false() {
+        let f = Fixture::new("nvpf-old");
+        std::fs::write(
+            &f.store,
+            r#"{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true, "focusFollowsFilesOnly": true }"#,
+        )
+        .unwrap();
+        let prefs = load(&f.store);
+        assert!(!prefs.new_view_per_folder);
+        assert_eq!(
+            prefs.folder_order,
+            vec!["/a".to_string(), "/b".to_string()],
+            "the rest of the file still loads"
+        );
+        assert!(prefs.focus_follows_agent && prefs.focus_follows_files_only);
+    }
+
+    #[test]
+    fn a_malformed_new_view_per_folder_degrades_to_false_without_wiping_the_rest() {
+        let f = Fixture::new("nvpf-bad");
+        for junk in [r#""yes""#, "3", "[]", "null", r#"{"on":true}"#] {
+            let blob = format!(
+                r#"{{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true, "newViewPerFolder": {junk} }}"#
+            );
+            std::fs::write(&f.store, &blob).unwrap();
+            let prefs = load(&f.store);
+            assert!(
+                !prefs.new_view_per_folder,
+                "bad value must read as false: {junk}"
+            );
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "bad newViewPerFolder must not wipe folderOrder: {junk}"
+            );
+            assert!(
+                prefs.focus_follows_agent,
+                "bad newViewPerFolder must not wipe focusFollowsAgent: {junk}"
+            );
+        }
+    }
+
+    #[test]
     fn serializes_camel_case_on_the_wire() {
         // The frontend reads folderOrder/collapsedFolders/collapsedRoots.
         let json = serde_json::to_string(&sample()).unwrap();
@@ -577,6 +724,88 @@ mod tests {
             text.contains("\"customTitle\":null"),
             "an absent rename is an explicit null: {text}"
         );
+    }
+
+    /// A stored two-view blob; `first`/`second` are spliced into each view (e.g. `, "project": 3`).
+    fn two_view_blob(first: &str, second: &str) -> String {
+        format!(
+            r#"{{ "folderOrder": ["/a"], "views": [
+                {{ "id": "v-1", "name": "Backend",
+                   "layout": {{ "type": "leaf", "terminals": [{{ "terminalId": "t-1" }}], "activeTerminalId": "t-1" }}{first} }},
+                {{ "id": "v-2", "name": "Frontend",
+                   "layout": {{ "type": "leaf", "terminals": [{{ "terminalId": "t-3" }}], "activeTerminalId": "t-3" }}{second} }}
+            ] }}"#
+        )
+    }
+
+    /// Asserts both views of [`two_view_blob`] loaded with their ids, names and layouts.
+    fn assert_two_views_intact(prefs: &LayoutPrefs, why: &str) {
+        let got: Vec<_> = prefs
+            .views
+            .iter()
+            .map(|v| (v.id.as_str(), v.name.as_str(), &v.layout))
+            .collect();
+        let (l1, l3) = (leaf(&["t-1"]), leaf(&["t-3"]));
+        assert_eq!(
+            got,
+            [("v-1", "Backend", &l1), ("v-2", "Frontend", &l3)],
+            "{why}"
+        );
+        assert_eq!(prefs.folder_order, vec!["/a".to_string()], "{why}");
+    }
+
+    #[test]
+    fn a_view_project_round_trips_through_disk_as_a_camel_case_key() {
+        let f = Fixture::new("view-project");
+        save(&f.store, &sample()).unwrap();
+        let back = load(&f.store);
+        assert_eq!(back.views[0].project.as_deref(), Some("/a"));
+        assert_eq!(back.views[1].project, None);
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(json.contains("\"project\":\"/a\""), "got: {json}");
+    }
+
+    #[test]
+    fn a_hand_made_view_serializes_with_no_project_key() {
+        // The TS side omits `project` for a hand-made view; a written `null` would change its shape.
+        let hand_made = &views()[1];
+        let value = serde_json::to_value(hand_made).unwrap();
+        let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["id", "layout", "name"], "got: {value}");
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert_eq!(
+            json.matches("\"project\"").count(),
+            1,
+            "only the project view carries the key: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_views_blob_without_project_loads_it_as_none() {
+        let f = Fixture::new("view-project-old");
+        std::fs::write(&f.store, two_view_blob("", "")).unwrap();
+        let prefs = load(&f.store);
+        assert_two_views_intact(&prefs, "a view without the key still loads");
+        assert!(prefs.views.iter().all(|v| v.project.is_none()));
+    }
+
+    #[test]
+    fn a_malformed_view_project_degrades_to_none_and_keeps_every_view() {
+        let f = Fixture::new("view-project-bad");
+        for junk in ["3", "{}", "[]", "true", r#"{"path":"/a"}"#] {
+            let bad = format!(r#", "project": {junk}"#);
+            std::fs::write(&f.store, two_view_blob(&bad, r#", "project": "/b""#)).unwrap();
+            let prefs = load(&f.store);
+            assert_two_views_intact(&prefs, &format!("bad project {junk} must cost no view"));
+            assert_eq!(
+                prefs.views[0].project, None,
+                "bad project reads as None: {junk}"
+            );
+            assert_eq!(prefs.views[1].project.as_deref(), Some("/b"), "{junk}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 /** `layoutPrefsIpc` is mocked so clicking the switch never reaches Tauri. */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const layoutPrefsIpc = vi.hoisted(() => ({
@@ -38,11 +38,15 @@ const popover = () => screen.queryByTestId("settings-popover");
 const trigger = () => screen.getByLabelText("Settings");
 const switchEl = () => screen.getByRole("switch", { name: /Focus follows agent/ });
 const alwaysSwitch = () => screen.getByTestId("settings-always-default-agent");
+const filesOnlySwitch = () => screen.getByTestId("settings-focus-follows-files-only");
+const newViewSwitch = () => screen.getByTestId("settings-new-view-per-folder");
 
 beforeEach(() => {
   resetStore();
   useAppStore.setState((s) => {
     s.focusFollowsAgent = false;
+    s.focusFollowsFilesOnly = false;
+    s.newViewPerFolder = false;
     s.railGroupStyle = "card";
   });
   layoutPrefsIpc.saveLayoutPrefs.mockClear();
@@ -136,6 +140,213 @@ describe("SettingsMenu", () => {
     expect(
       screen.getByText(/collapses other folders and reveals its own/i),
     ).toBeInTheDocument();
+  });
+
+  /* ── Focus follows agent → "Don't collapse other agents" ──────────────────── */
+
+  it("renders 'Don't collapse other agents' under the follow, its aria-checked tracking the store both ways", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toHaveAttribute("role", "switch");
+    expect(screen.getByText("Don’t collapse other agents")).toBeInTheDocument();
+    expect(
+      screen.getByText("Only the Files tree collapses other folders and follows the agent’s."),
+    ).toBeInTheDocument();
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = true;
+      });
+    });
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = false;
+      });
+    });
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("is disabled and dimmed while the follow is off, and a click there changes nothing", () => {
+    useAppStore.setState((s) => {
+      s.focusFollowsFilesOnly = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toBeDisabled();
+    expect(filesOnlySwitch().closest(".settings-menu__row")).toHaveClass("settings-menu__row--disabled");
+
+    fireEvent.click(filesOnlySwitch());
+    fireEvent.click(screen.getByText("Don’t collapse other agents"));
+
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(true);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+  });
+
+  it("🔴 with the follow on it is enabled, and a click turns it on, then off, persisting each", () => {
+    useAppStore.setState((s) => {
+      s.focusFollowsAgent = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toBeEnabled();
+    expect(filesOnlySwitch().closest(".settings-menu__row")).not.toHaveClass(
+      "settings-menu__row--disabled",
+    );
+
+    fireEvent.click(filesOnlySwitch());
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(true);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focusFollowsFilesOnly: true }),
+    );
+
+    fireEvent.click(filesOnlySwitch());
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(false);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focusFollowsFilesOnly: false }),
+    );
+  });
+
+  it("its label names the switch, apart from the follow's own", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const sub = screen.getByRole("switch", { name: /Don’t collapse other agents/ });
+    expect(sub).toBe(filesOnlySwitch());
+    expect(sub).not.toBe(switchEl());
+  });
+
+  it("stays in place as the follow toggles: only its enabled state follows the master", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const sub = filesOnlySwitch();
+    expect(sub).toBeDisabled();
+
+    fireEvent.click(switchEl());
+    expect(filesOnlySwitch()).toBe(sub);
+    expect(sub).toBeEnabled();
+
+    fireEvent.click(switchEl());
+    expect(filesOnlySwitch()).toBe(sub);
+    expect(sub).toBeDisabled();
+  });
+
+  /* ── New view for each imported folder ────────────────────────────────────── */
+
+  it("renders 'New view for each imported folder' with its hint, off by default", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(newViewSwitch()).toHaveAttribute("role", "switch");
+    expect(newViewSwitch()).toHaveAttribute("id", "new-view-per-folder");
+    expect(screen.getByText("New view for each imported folder")).toBeInTheDocument();
+    expect(
+      screen.getByText("Opening a project folder gives it its own view, named after the folder."),
+    ).toBeInTheDocument();
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "false");
+    // Always enabled and a top-level row: it depends on no other setting.
+    expect(newViewSwitch()).toBeEnabled();
+    const row = newViewSwitch().closest(".settings-menu__row");
+    expect(row).not.toHaveClass("settings-menu__row--sub");
+    expect(row).not.toHaveClass("settings-menu__row--disabled");
+  });
+
+  it("its aria-checked tracks the store both ways", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.newViewPerFolder = true;
+      });
+    });
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "true");
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.newViewPerFolder = false;
+      });
+    });
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("reflects a persisted 'on' at first paint", () => {
+    useAppStore.setState((s) => {
+      s.newViewPerFolder = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("🔴 a click turns it on, then off, persisting each", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    fireEvent.click(newViewSwitch());
+    expect(useAppStore.getState().newViewPerFolder).toBe(true);
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ newViewPerFolder: true }),
+    );
+
+    fireEvent.click(newViewSwitch());
+    expect(useAppStore.getState().newViewPerFolder).toBe(false);
+    expect(newViewSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ newViewPerFolder: false }),
+    );
+    // It leaves the follow settings where they were.
+    expect(useAppStore.getState().focusFollowsAgent).toBe(false);
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(false);
+  });
+
+  it("clicking its label toggles it too (label → switch)", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByText("New view for each imported folder"));
+    expect(useAppStore.getState().newViewPerFolder).toBe(true);
+  });
+
+  it("its label names exactly this switch", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const matches = screen.getAllByRole("switch", { name: /New view for each imported folder/ });
+    expect(matches).toEqual([newViewSwitch()]);
+    expect(matches[0]).not.toBe(switchEl());
+    expect(matches[0]).not.toBe(filesOnlySwitch());
+  });
+
+  it("sits after the Focus follows agent block, a separator on each side, before Default agent", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const row = newViewSwitch().closest(".settings-menu__row")!;
+    const filesOnlyRow = filesOnlySwitch().closest(".settings-menu__row")!;
+    expect(row.previousElementSibling).toHaveClass("settings-menu__separator");
+    expect(row.previousElementSibling?.previousElementSibling).toBe(filesOnlyRow);
+    expect(row.nextElementSibling).toHaveClass("settings-menu__separator");
+    expect(row.nextElementSibling?.nextElementSibling).toContainElement(
+      screen.getByTestId("settings-default-runtime"),
+    );
+  });
+
+  it("stays enabled and in place while the follow toggles", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const sw = newViewSwitch();
+    fireEvent.click(switchEl());
+    expect(newViewSwitch()).toBe(sw);
+    expect(sw).toBeEnabled();
+    fireEvent.click(switchEl());
+    expect(newViewSwitch()).toBe(sw);
+    expect(sw).toBeEnabled();
   });
 
   /* ── config bundles: the only way to reach export/import ───────────────────── */
