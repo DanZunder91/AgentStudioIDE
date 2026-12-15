@@ -77,6 +77,7 @@ import {
   RAIL_MAX_W,
   RAIL_MIN_W,
   replaceNode,
+  layoutPrefsBlob,
   useAppStore,
   viewTabIds,
   workspaceRoots,
@@ -5045,6 +5046,7 @@ describe("focus follows agent", () => {
     expect(calls.length, "saveLayoutPrefs should have run").toBeGreaterThan(0);
     return calls[calls.length - 1][0] as {
       focusFollowsAgent?: boolean;
+      focusFollowsFilesOnly?: boolean;
       collapsedRoots: string[];
       collapsedFolders: string[];
     };
@@ -5080,6 +5082,7 @@ describe("focus follows agent", () => {
       s.collapsedRoots = new Set();
       s.collapsedFolders = new Set();
       s.focusFollowsAgent = false;
+      s.focusFollowsFilesOnly = false;
       s.selection.selectedAgentId = null;
     });
     layoutPrefsIpc.saveLayoutPrefs.mockClear();
@@ -5224,6 +5227,172 @@ describe("focus follows agent", () => {
       collapsedRoots: [],
     });
     expect(state().focusFollowsAgent).toBe(false);
+  });
+
+  describe("Files only (focusFollowsFilesOnly)", () => {
+    const sorted = (paths: Iterable<string>): string[] => [...paths].sort();
+
+    /** Three root agents in three folders; the Agents rail starts with Y and X folded. */
+    const threeFoldersWithYAndXFolded = (): void => {
+      startRoot("x", "/w/x");
+      startRoot("y", "/w/y");
+      startRoot("z", "/w/z");
+      useAppStore.setState((s) => {
+        s.collapsedFolders = new Set(["/w/y", "/w/x"]);
+      });
+    };
+
+    it("ON: selecting collapses Files all-but-X, and in Agents only reveals X and keeps Y's fold", () => {
+      threeFoldersWithYAndXFolded();
+      useAppStore.setState((s) => {
+        s.focusFollowsAgent = true;
+        s.focusFollowsFilesOnly = true;
+      });
+
+      fleet().selectAgent(aid("x"));
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/y", "/w/z"]);
+      // X opened, Y's fold kept, Z NOT newly collapsed.
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/y"]);
+      expect(state().collapsedFolders.has("/w/z")).toBe(false);
+      const saved = lastSaved();
+      expect(saved.focusFollowsFilesOnly).toBe(true);
+      expect(sorted(saved.collapsedRoots)).toEqual(["/w/y", "/w/z"]);
+      expect(sorted(saved.collapsedFolders)).toEqual(["/w/y"]);
+    });
+
+    it("OFF: the same selection collapses the Agents rail all-but-X too", () => {
+      threeFoldersWithYAndXFolded();
+      useAppStore.setState((s) => {
+        s.focusFollowsAgent = true;
+      });
+
+      fleet().selectAgent(aid("x"));
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/y", "/w/z"]);
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/y", "/w/z"]);
+      expect(state().collapsedFolders.has("/w/x")).toBe(false);
+      const saved = lastSaved();
+      expect(saved.focusFollowsFilesOnly).toBe(false);
+      expect(sorted(saved.collapsedRoots)).toEqual(["/w/y", "/w/z"]);
+      expect(sorted(saved.collapsedFolders)).toEqual(["/w/y", "/w/z"]);
+    });
+
+    it("ON: moving the selection reveals the new folder and never re-folds the old one", () => {
+      startRoot("x", "/w/x");
+      startRoot("y", "/w/y");
+      startRoot("z", "/w/z");
+      useAppStore.setState((s) => {
+        s.collapsedFolders = new Set(["/w/x", "/w/y", "/w/z"]);
+        s.focusFollowsAgent = true;
+        s.focusFollowsFilesOnly = true;
+      });
+
+      fleet().selectAgent(aid("x"));
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/y", "/w/z"]);
+      fleet().selectAgent(aid("y"));
+      // Y opened; X stays open (Files-only never folds the Agents rail); Z's fold kept.
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/z"]);
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/x", "/w/z"]);
+    });
+
+    it("turning it ON with the follow on and a selection expands every Agents folder, Files stay followed", () => {
+      startRoot("a", "/w/a");
+      startRoot("b", "/w/b");
+      startRoot("c", "/w/c");
+      ws().setFocusFollowsAgent(true);
+      fleet().selectAgent(aid("a"));
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/b", "/w/c"]);
+      // Cleared so only the setter's own follow can put the Files collapse back.
+      useAppStore.setState((s) => {
+        s.collapsedRoots = new Set();
+      });
+      layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+      ws().setFocusFollowsFilesOnly(true);
+      expect(state().focusFollowsFilesOnly).toBe(true);
+      expect(state().collapsedFolders.size).toBe(0);
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/b", "/w/c"]);
+      const saved = lastSaved();
+      expect(saved.focusFollowsFilesOnly).toBe(true);
+      expect(saved.collapsedFolders).toEqual([]);
+      expect(sorted(saved.collapsedRoots)).toEqual(["/w/b", "/w/c"]);
+    });
+
+    it("turning it ON with the follow off only sets and persists the flag; no fold moves", () => {
+      startRoot("a", "/w/a");
+      startRoot("b", "/w/b");
+      fleet().selectAgent(aid("a"));
+      useAppStore.setState((s) => {
+        s.collapsedFolders = new Set(["/w/b"]);
+        s.collapsedRoots = new Set(["/w/a"]);
+      });
+      layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+      ws().setFocusFollowsFilesOnly(true);
+      expect(state().focusFollowsFilesOnly).toBe(true);
+      expect(lastSaved().focusFollowsFilesOnly).toBe(true);
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/b"]);
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/a"]);
+      expect(sorted(lastSaved().collapsedFolders)).toEqual(["/w/b"]);
+    });
+
+    it("turning it OFF with the follow on and a selection folds the Agents rail all-but-X again", () => {
+      startRoot("x", "/w/x");
+      startRoot("y", "/w/y");
+      startRoot("z", "/w/z");
+      ws().setFocusFollowsAgent(true);
+      ws().setFocusFollowsFilesOnly(true);
+      fleet().selectAgent(aid("x"));
+      expect(state().collapsedFolders.size).toBe(0);
+      layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+      ws().setFocusFollowsFilesOnly(false);
+      expect(state().focusFollowsFilesOnly).toBe(false);
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/y", "/w/z"]);
+      expect(state().collapsedFolders.has("/w/x")).toBe(false);
+      expect(sorted(state().collapsedRoots)).toEqual(["/w/y", "/w/z"]);
+      const saved = lastSaved();
+      expect(saved.focusFollowsFilesOnly).toBe(false);
+      expect(sorted(saved.collapsedFolders)).toEqual(["/w/y", "/w/z"]);
+    });
+
+    it("boot hydration seeds it true and keeps the persisted Agents folds as written", () => {
+      ws().applyLayoutPrefs({
+        folderOrder: [],
+        collapsedFolders: ["/w/a"],
+        collapsedRoots: [],
+        focusFollowsAgent: true,
+        focusFollowsFilesOnly: true,
+      });
+      expect(state().focusFollowsFilesOnly).toBe(true);
+      // Only the setter clears the Agents folds; hydration restores them verbatim.
+      expect(sorted(state().collapsedFolders)).toEqual(["/w/a"]);
+    });
+
+    it("boot hydration resets a true flag to false when the blob has no key", () => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = true;
+      });
+      ws().applyLayoutPrefs({
+        folderOrder: [],
+        collapsedFolders: [],
+        collapsedRoots: [],
+        focusFollowsAgent: true,
+      });
+      expect(state().focusFollowsFilesOnly).toBe(false);
+      expect(state().focusFollowsAgent).toBe(true);
+    });
+
+    it("layoutPrefsBlob carries the flag, independent of focusFollowsAgent", () => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = true;
+      });
+      expect(layoutPrefsBlob(state()).focusFollowsFilesOnly).toBe(true);
+      expect(layoutPrefsBlob(state()).focusFollowsAgent).toBe(false);
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = false;
+      });
+      expect(layoutPrefsBlob(state()).focusFollowsFilesOnly).toBe(false);
+    });
   });
 });
 

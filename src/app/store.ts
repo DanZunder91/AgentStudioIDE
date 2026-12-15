@@ -280,6 +280,7 @@ export function layoutPrefsBlob(s: AppStore): LayoutPrefs {
     collapsedFolders: [...s.collapsedFolders],
     collapsedRoots: [...s.collapsedRoots],
     focusFollowsAgent: s.focusFollowsAgent,
+    focusFollowsFilesOnly: s.focusFollowsFilesOnly,
     defaultAgentRuntime: s.defaultAgentRuntime,
     alwaysUseDefaultAgent: s.alwaysUseDefaultAgent,
     railGroupStyle: s.railGroupStyle,
@@ -306,8 +307,8 @@ export function collapseAllBut(
 }
 
 /** When `focusFollowsAgent` is on, collapse every folder except the selected agent's root cwd in
- * both rails (`collapsedRoots` right, `collapsedFolders` left), then persist. No-op when off,
- * nothing is selected, or no cwd resolves. A wrapper effect, outside any producer. */
+ * Files (`collapsedRoots`) and, unless `focusFollowsFilesOnly`, in Agents (`collapsedFolders`),
+ * then persist. No-op when off, nothing selected or no cwd. A wrapper effect, outside producers. */
 function applyFocusFollow(): void {
   const s = useAppStore.getState();
   if (!s.focusFollowsAgent) return;
@@ -323,7 +324,10 @@ function applyFocusFollow(): void {
   const agentCwds = s.rootAgentIds
     .map((id) => s.agents[id]?.cwd)
     .filter((cwd): cwd is string => cwd !== undefined);
-  const collapsedFolders = collapseAllBut(agentCwds, keep);
+  // Files only: the Agents rail keeps every fold the user left, and only opens the agent's own.
+  const collapsedFolders = s.focusFollowsFilesOnly
+    ? new Set([...s.collapsedFolders].filter((path) => path !== keep))
+    : collapseAllBut(agentCwds, keep);
   useAppStore.setState((d) => {
     d.collapsedRoots = collapsedRoots;
     d.collapsedFolders = collapsedFolders;
@@ -741,9 +745,12 @@ export interface WorkspaceState {
   /** Folders collapsed in the right (Files) rail; persisted, absent means expanded. Independent of
    * the left rail's `collapsedFolders`. */
   collapsedRoots: Set<string>;
-  /** Persisted "focus follows agent": selecting an agent collapses every other Files-rail folder
-   * and expands its cwd. Off by default; seeded by `applyLayoutPrefs`. */
+  /** Persisted "focus follows agent": selecting an agent collapses every other folder in both
+   * rails and expands its cwd (Files only with `focusFollowsFilesOnly`). Off by default. */
   focusFollowsAgent: boolean;
+  /** Persisted sub-option of `focusFollowsAgent`: the follow collapses and reveals in the Files
+   * rail only; the Agents rail never collapses, it only expands the agent's own folder. */
+  focusFollowsFilesOnly: boolean;
   /** Default agent runtime used by quick-launch (⚡) and any `createAgent` call that does not
    * specify an explicit `runtime`. Persisted in `layout-prefs.json`. */
   defaultAgentRuntime: AgentRuntimeId;
@@ -783,6 +790,9 @@ export interface WorkspaceActions {
   /** Set and persist "focus follows agent". Turning it on applies the collapse to the current
    * selection at once; turning it off leaves collapse state as it is. */
   setFocusFollowsAgent(on: boolean): void;
+  /** Set and persist the Files-only sub-option. Turning it on (follow on) expands every Agents-rail
+   * folder; either way the follow re-applies to the current selection. */
+  setFocusFollowsFilesOnly(on: boolean): void;
   /** Set the default agent runtime used by quick-launch (⚡) and persist it. */
   setDefaultAgentRuntime(runtime: AgentRuntimeId): void;
   /** Set and persist "don't ask, always use the default agent". */
@@ -2843,6 +2853,7 @@ function initialWorkspaceState(): WorkspaceState {
     collapsedRoots: new Set<string>(),
     // Off by default (today's behaviour); seeded from the persisted store on boot.
     focusFollowsAgent: false,
+    focusFollowsFilesOnly: false,
     defaultAgentRuntime: DEFAULT_AGENT_RUNTIME,
     alwaysUseDefaultAgent: false,
     railGroupStyle: DEFAULT_RAIL_GROUP_STYLE,
@@ -4897,6 +4908,16 @@ export const useAppStore = create<AppStore>()(
           if (on) applyFocusFollow();
         },
 
+        setFocusFollowsFilesOnly: (on) => {
+          set((s) => {
+            s.focusFollowsFilesOnly = on;
+            // Gives back the agents the both-rails follow had folded away.
+            if (on && s.focusFollowsAgent) s.collapsedFolders = new Set<string>();
+          });
+          persistLayoutPrefs(get);
+          applyFocusFollow();
+        },
+
         setDefaultAgentRuntime: (runtime) => {
           set((s) => {
             s.defaultAgentRuntime = runtime;
@@ -4934,6 +4955,7 @@ export const useAppStore = create<AppStore>()(
             s.collapsedFolders = new Set(prefs.collapsedFolders);
             s.collapsedRoots = new Set(prefs.collapsedRoots);
             s.focusFollowsAgent = prefs.focusFollowsAgent ?? false;
+            s.focusFollowsFilesOnly = prefs.focusFollowsFilesOnly === true;
             s.defaultAgentRuntime = normalizeAgentRuntime(prefs.defaultAgentRuntime);
             s.alwaysUseDefaultAgent = prefs.alwaysUseDefaultAgent === true;
             // An older file has no style (null/absent), a newer build's may be one this

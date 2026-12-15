@@ -86,10 +86,14 @@ pub struct LayoutPrefs {
     /// Absolute folder paths the user collapsed in the right (Files) rail.
     #[serde(default)]
     pub collapsed_roots: Vec<String>,
-    /// Selecting an agent collapses every other Files-rail folder and expands its working dir.
+    /// Selecting an agent collapses every other folder in both rails and expands its working dir.
     /// Defaults to `false`.
     #[serde(default)]
     pub focus_follows_agent: bool,
+    /// Sub-option of [`Self::focus_follows_agent`]: the follow collapses in the Files rail only;
+    /// the Agents rail never collapses. [`lenient`]: bad → `false`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub focus_follows_files_only: bool,
     /// `"card"`, `"well"`, `"divider"` or `"pinned"`. A string, not an enum: the frontend owns
     /// the list, so a newer style round-trips through an older build. [`lenient`]: bad → `None`.
     #[serde(default, deserialize_with = "lenient")]
@@ -265,6 +269,7 @@ mod tests {
             collapsed_folders: vec!["/b".into()],
             collapsed_roots: vec!["/a".into(), "/c".into()],
             focus_follows_agent: true,
+            focus_follows_files_only: true,
             rail_group_style: Some("well".into()),
             usage_footer_style: Some("tabs".into()),
             collapsed_api_folders: vec!["f-1".into(), "f-2".into()],
@@ -464,6 +469,73 @@ mod tests {
 
         let json = serde_json::to_string(&sample()).unwrap();
         assert!(json.contains("\"focusFollowsAgent\":true"), "got: {json}");
+    }
+
+    #[test]
+    fn focus_follows_files_only_round_trips_and_serializes_camel_case() {
+        let f = Fixture::new("ffo");
+        save(&f.store, &sample()).unwrap();
+        assert!(
+            load(&f.store).focus_follows_files_only,
+            "true survives a round-trip"
+        );
+
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            json.contains("\"focusFollowsFilesOnly\":true"),
+            "got: {json}"
+        );
+        assert!(
+            !json.contains("focus_follows_files_only"),
+            "must not leak snake_case: {json}"
+        );
+    }
+
+    #[test]
+    fn an_old_blob_without_focus_follows_files_only_loads_it_as_false() {
+        // A store written before the sub-option existed: the follow still covers both rails.
+        let f = Fixture::new("ffo-old");
+        std::fs::write(
+            &f.store,
+            r#"{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true }"#,
+        )
+        .unwrap();
+        let prefs = load(&f.store);
+        assert!(!prefs.focus_follows_files_only);
+        assert_eq!(
+            prefs.folder_order,
+            vec!["/a".to_string(), "/b".to_string()],
+            "the rest of the file still loads"
+        );
+        assert!(
+            prefs.focus_follows_agent,
+            "the rest of the file still loads"
+        );
+    }
+
+    #[test]
+    fn a_malformed_focus_follows_files_only_degrades_to_false_without_wiping_the_rest() {
+        let f = Fixture::new("ffo-bad");
+        for junk in [r#""yes""#, "3", "[]", "null", r#"{"on":true}"#] {
+            let blob = format!(
+                r#"{{ "folderOrder": ["/a", "/b"], "focusFollowsAgent": true, "focusFollowsFilesOnly": {junk} }}"#
+            );
+            std::fs::write(&f.store, &blob).unwrap();
+            let prefs = load(&f.store);
+            assert!(
+                !prefs.focus_follows_files_only,
+                "bad value must read as false: {junk}"
+            );
+            assert_eq!(
+                prefs.folder_order,
+                vec!["/a".to_string(), "/b".to_string()],
+                "bad focusFollowsFilesOnly must not wipe folderOrder: {junk}"
+            );
+            assert!(
+                prefs.focus_follows_agent,
+                "bad focusFollowsFilesOnly must not wipe focusFollowsAgent: {junk}"
+            );
+        }
     }
 
     #[test]

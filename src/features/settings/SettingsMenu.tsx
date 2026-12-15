@@ -143,6 +143,10 @@ export function SettingsMenu(): React.JSX.Element {
   const setFocusFollowsAgent = useAppStore(
     (s) => s.workspaceActions.setFocusFollowsAgent,
   );
+  const focusFollowsFilesOnly = useAppStore((s) => s.focusFollowsFilesOnly);
+  const setFocusFollowsFilesOnly = useAppStore(
+    (s) => s.workspaceActions.setFocusFollowsFilesOnly,
+  );
   const setDefaultAgentRuntime = useAppStore(
     (s) => s.workspaceActions.setDefaultAgentRuntime,
   );
@@ -402,6 +406,32 @@ export function SettingsMenu(): React.JSX.Element {
               aria-checked={focusFollowsAgent}
               className="settings-menu__switch"
               onClick={() => setFocusFollowsAgent(!focusFollowsAgent)}
+            >
+              <span className="settings-menu__switch-knob" aria-hidden="true" />
+            </button>
+          </div>
+          {/* Always rendered, so turning the follow on or off never moves the rows below it;
+              while the follow is off it is disabled and dimmed. */}
+          <div
+            className={`settings-menu__row settings-menu__row--sub${
+              focusFollowsAgent ? "" : " settings-menu__row--disabled"
+            }`}
+          >
+            <label className="settings-menu__label" htmlFor="focus-follows-files-only">
+              <span className="settings-menu__label-text">Don&rsquo;t collapse other agents</span>
+              <span className="settings-menu__hint">
+                Only the Files tree collapses other folders and follows the agent&rsquo;s.
+              </span>
+            </label>
+            <button
+              type="button"
+              id="focus-follows-files-only"
+              role="switch"
+              aria-checked={focusFollowsFilesOnly}
+              disabled={!focusFollowsAgent}
+              className="settings-menu__switch"
+              data-testid="settings-focus-follows-files-only"
+              onClick={() => setFocusFollowsFilesOnly(!focusFollowsFilesOnly)}
             >
               <span className="settings-menu__switch-knob" aria-hidden="true" />
             </button>

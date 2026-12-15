@@ -1,6 +1,6 @@
 /** `layoutPrefsIpc` is mocked so clicking the switch never reaches Tauri. */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const layoutPrefsIpc = vi.hoisted(() => ({
@@ -38,11 +38,13 @@ const popover = () => screen.queryByTestId("settings-popover");
 const trigger = () => screen.getByLabelText("Settings");
 const switchEl = () => screen.getByRole("switch", { name: /Focus follows agent/ });
 const alwaysSwitch = () => screen.getByTestId("settings-always-default-agent");
+const filesOnlySwitch = () => screen.getByTestId("settings-focus-follows-files-only");
 
 beforeEach(() => {
   resetStore();
   useAppStore.setState((s) => {
     s.focusFollowsAgent = false;
+    s.focusFollowsFilesOnly = false;
     s.railGroupStyle = "card";
   });
   layoutPrefsIpc.saveLayoutPrefs.mockClear();
@@ -136,6 +138,102 @@ describe("SettingsMenu", () => {
     expect(
       screen.getByText(/collapses other folders and reveals its own/i),
     ).toBeInTheDocument();
+  });
+
+  /* ── Focus follows agent → "Don't collapse other agents" ──────────────────── */
+
+  it("renders 'Don't collapse other agents' under the follow, its aria-checked tracking the store both ways", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toHaveAttribute("role", "switch");
+    expect(screen.getByText("Don’t collapse other agents")).toBeInTheDocument();
+    expect(
+      screen.getByText("Only the Files tree collapses other folders and follows the agent’s."),
+    ).toBeInTheDocument();
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = true;
+      });
+    });
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+
+    act(() => {
+      useAppStore.setState((s) => {
+        s.focusFollowsFilesOnly = false;
+      });
+    });
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("is disabled and dimmed while the follow is off, and a click there changes nothing", () => {
+    useAppStore.setState((s) => {
+      s.focusFollowsFilesOnly = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toBeDisabled();
+    expect(filesOnlySwitch().closest(".settings-menu__row")).toHaveClass("settings-menu__row--disabled");
+
+    fireEvent.click(filesOnlySwitch());
+    fireEvent.click(screen.getByText("Don’t collapse other agents"));
+
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(true);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+  });
+
+  it("🔴 with the follow on it is enabled, and a click turns it on, then off, persisting each", () => {
+    useAppStore.setState((s) => {
+      s.focusFollowsAgent = true;
+    });
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+
+    expect(filesOnlySwitch()).toBeEnabled();
+    expect(filesOnlySwitch().closest(".settings-menu__row")).not.toHaveClass(
+      "settings-menu__row--disabled",
+    );
+
+    fireEvent.click(filesOnlySwitch());
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(true);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "true");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focusFollowsFilesOnly: true }),
+    );
+
+    fireEvent.click(filesOnlySwitch());
+    expect(useAppStore.getState().focusFollowsFilesOnly).toBe(false);
+    expect(filesOnlySwitch()).toHaveAttribute("aria-checked", "false");
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focusFollowsFilesOnly: false }),
+    );
+  });
+
+  it("its label names the switch, apart from the follow's own", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const sub = screen.getByRole("switch", { name: /Don’t collapse other agents/ });
+    expect(sub).toBe(filesOnlySwitch());
+    expect(sub).not.toBe(switchEl());
+  });
+
+  it("stays in place as the follow toggles: only its enabled state follows the master", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    const sub = filesOnlySwitch();
+    expect(sub).toBeDisabled();
+
+    fireEvent.click(switchEl());
+    expect(filesOnlySwitch()).toBe(sub);
+    expect(sub).toBeEnabled();
+
+    fireEvent.click(switchEl());
+    expect(filesOnlySwitch()).toBe(sub);
+    expect(sub).toBeDisabled();
   });
 
   /* ── config bundles: the only way to reach export/import ───────────────────── */

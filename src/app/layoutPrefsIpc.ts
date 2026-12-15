@@ -47,6 +47,8 @@ export interface LayoutPrefs {
   collapsedFolders: string[];
   collapsedRoots: string[];
   focusFollowsAgent?: boolean;
+  /** `focusFollowsAgent` collapses in the Files rail only, never in the Agents rail. */
+  focusFollowsFilesOnly?: boolean;
   defaultAgentRuntime?: string | null;
   alwaysUseDefaultAgent?: boolean;
   /** How the agent rail draws projects (`railGroupStyle.ts`). A plain string, not the union, so a
@@ -69,6 +71,7 @@ export const EMPTY_LAYOUT_PREFS: LayoutPrefs = {
   collapsedFolders: [],
   collapsedRoots: [],
   focusFollowsAgent: false,
+  focusFollowsFilesOnly: false,
   defaultAgentRuntime: null,
   alwaysUseDefaultAgent: false,
   railGroupStyle: null,
@@ -88,6 +91,7 @@ export async function loadLayoutPrefs(): Promise<LayoutPrefs> {
       collapsedFolders: prefs.collapsedFolders ?? [],
       collapsedRoots: prefs.collapsedRoots ?? [],
       focusFollowsAgent: prefs.focusFollowsAgent ?? false,
+      focusFollowsFilesOnly: prefs.focusFollowsFilesOnly ?? false,
       defaultAgentRuntime: prefs.defaultAgentRuntime ?? null,
       alwaysUseDefaultAgent: prefs.alwaysUseDefaultAgent ?? false,
       railGroupStyle: prefs.railGroupStyle ?? null,
