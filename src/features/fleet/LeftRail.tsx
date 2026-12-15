@@ -25,11 +25,15 @@ export function LeftRail() {
   const recentProjects = useAppStore((s) => s.recentProjects);
   const defaultAgentRuntime = useAppStore((s) => s.defaultAgentRuntime);
   const setWorkspaceRoot = useAppStore((s) => s.workspaceActions.setWorkspaceRoot);
+  const noteFolderImported = useAppStore((s) => s.workspaceActions.noteFolderImported);
   const launchAgent = useLaunchAgent();
 
   const openProject = async (runtime: AgentRuntimeId) => {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== "string") return; // cancelled, or a multi-select array
+    // Before the launch: with "New view for each imported folder" on, the agent's tab opens in
+    // the project's own view, not the one that was active.
+    noteFolderImported(dir);
     setWorkspaceRoot(dir);
     launchAgent(dir, { runtime });
   };

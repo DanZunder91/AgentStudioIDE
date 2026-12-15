@@ -18,6 +18,11 @@
   border-radius: 10px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
   color: var(--text);
+  /* A short window scrolls the menu instead of cutting its last items off; 48px clears the
+     34px titlebar and the 6px gap above, with a margin below. */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .settings-menu__row {

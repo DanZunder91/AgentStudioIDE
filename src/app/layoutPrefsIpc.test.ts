@@ -28,6 +28,8 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: ["/b"],
       focusFollowsAgent: true,
       focusFollowsFilesOnly: true,
+      // Absent from what Rust sent, so defaulted off.
+      newViewPerFolder: false,
       defaultAgentRuntime: "agy",
       alwaysUseDefaultAgent: true,
       railGroupStyle: null,
@@ -47,6 +49,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: [],
       focusFollowsAgent: false,
       focusFollowsFilesOnly: false,
+      newViewPerFolder: false,
       defaultAgentRuntime: null,
       alwaysUseDefaultAgent: false,
       railGroupStyle: null,
@@ -70,6 +73,7 @@ describe("loadLayoutPrefs", () => {
       collapsedRoots: ["/a"],
       focusFollowsAgent: false,
       focusFollowsFilesOnly: false,
+      newViewPerFolder: false,
       defaultAgentRuntime: null,
       alwaysUseDefaultAgent: false,
       // …and one written before the project styles existed has no style (the store
@@ -141,6 +145,29 @@ describe("loadLayoutPrefs", () => {
     const prefs = await loadLayoutPrefs();
     expect(prefs.views).toEqual(views);
     expect(prefs.activeViewId).toBe("v-2");
+  });
+
+  it("defaults newViewPerFolder to false when absent, and keeps a persisted true", async () => {
+    invoke.mockResolvedValue({ folderOrder: [] });
+    expect((await loadLayoutPrefs()).newViewPerFolder).toBe(false);
+    invoke.mockResolvedValue({ folderOrder: [], newViewPerFolder: true });
+    expect((await loadLayoutPrefs()).newViewPerFolder).toBe(true);
+  });
+
+  it("keeps a view's project through load, and adds none to a hand-made view", async () => {
+    const layout = { type: "leaf" as const, terminals: [], activeTerminalId: null };
+    const views = [
+      { id: "v-1", name: "View 1", layout },
+      { id: "v-2", name: "web", layout, project: "/w/web" },
+    ];
+    invoke.mockResolvedValue({ views, activeViewId: "v-2" });
+    const prefs = await loadLayoutPrefs();
+    expect(prefs.views).toEqual(views);
+    expect(prefs.views?.[0]).not.toHaveProperty("project");
+  });
+
+  it("EMPTY_LAYOUT_PREFS has new-view-per-folder off", () => {
+    expect(EMPTY_LAYOUT_PREFS.newViewPerFolder).toBe(false);
   });
 
   it("EMPTY_LAYOUT_PREFS has the Files-only sub-option off", () => {
@@ -219,6 +246,25 @@ describe("saveLayoutPrefs", () => {
             terminals: [{ terminalId: "t-1", customTitle: "api" }],
             activeTerminalId: "t-1",
           },
+        },
+      ],
+      activeViewId: "v-1",
+    };
+    await saveLayoutPrefs(prefs);
+    expect(invoke).toHaveBeenCalledWith("layout_prefs_save", { prefs });
+  });
+
+  it("round-trips newViewPerFolder and a view's project through the save blob", async () => {
+    invoke.mockResolvedValue(undefined);
+    const prefs = {
+      ...EMPTY_LAYOUT_PREFS,
+      newViewPerFolder: true,
+      views: [
+        {
+          id: "v-1",
+          name: "web",
+          project: "/w/web",
+          layout: { type: "leaf" as const, terminals: [], activeTerminalId: null },
         },
       ],
       activeViewId: "v-1",

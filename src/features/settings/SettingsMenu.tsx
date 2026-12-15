@@ -147,6 +147,8 @@ export function SettingsMenu(): React.JSX.Element {
   const setFocusFollowsFilesOnly = useAppStore(
     (s) => s.workspaceActions.setFocusFollowsFilesOnly,
   );
+  const newViewPerFolder = useAppStore((s) => s.newViewPerFolder);
+  const setNewViewPerFolder = useAppStore((s) => s.workspaceActions.setNewViewPerFolder);
   const setDefaultAgentRuntime = useAppStore(
     (s) => s.workspaceActions.setDefaultAgentRuntime,
   );
@@ -432,6 +434,27 @@ export function SettingsMenu(): React.JSX.Element {
               className="settings-menu__switch"
               data-testid="settings-focus-follows-files-only"
               onClick={() => setFocusFollowsFilesOnly(!focusFollowsFilesOnly)}
+            >
+              <span className="settings-menu__switch-knob" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="settings-menu__separator" role="separator" />
+          <div className="settings-menu__row">
+            <label className="settings-menu__label" htmlFor="new-view-per-folder">
+              <span className="settings-menu__label-text">New view for each imported folder</span>
+              <span className="settings-menu__hint">
+                Opening a project folder gives it its own view, named after the folder.
+              </span>
+            </label>
+            <button
+              type="button"
+              id="new-view-per-folder"
+              role="switch"
+              aria-checked={newViewPerFolder}
+              className="settings-menu__switch"
+              data-testid="settings-new-view-per-folder"
+              onClick={() => setNewViewPerFolder(!newViewPerFolder)}
             >
               <span className="settings-menu__switch-knob" aria-hidden="true" />
             </button>

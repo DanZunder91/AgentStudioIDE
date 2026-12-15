@@ -199,6 +199,7 @@ export function WorkspaceTree(): React.JSX.Element {
   // rail, and a folder drag in either rail (both call `moveFolder`) moves the other.
   const folderOrder = useAppStore((s) => s.folderOrder);
   const addBrowseRoot = useAppStore((s) => s.workspaceActions.addBrowseRoot);
+  const noteFolderImported = useAppStore((s) => s.workspaceActions.noteFolderImported);
   const removeBrowseRoot = useAppStore((s) => s.workspaceActions.removeBrowseRoot);
   const moveFolder = useAppStore((s) => s.workspaceActions.moveFolder);
   // Reveal-active-file: the crosshair's disabled rule derives from the
@@ -322,11 +323,12 @@ export function WorkspaceTree(): React.JSX.Element {
       ? "No file is open — nothing to reveal"
       : `Reveal ${basename(revealPath)} in tree`;
 
-  // The picker → a browse-only root. Copy of LeftRail.openProject's picker call;
-  // `addBrowseRoot` also authorizes the folder for `read_dir` (see the store).
+  // The picker → a browse-only root (and its own view when that setting is on). Copy of
+  // LeftRail.openProject's picker call; `addBrowseRoot` also authorizes `read_dir` (see the store).
   const openFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== "string") return; // cancelled, or a multi-select array
+    noteFolderImported(dir);
     addBrowseRoot(dir);
   };
 

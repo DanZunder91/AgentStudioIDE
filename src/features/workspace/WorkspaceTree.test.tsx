@@ -334,6 +334,88 @@ describe("WorkspaceTree — multi-root shell", () => {
   });
 });
 
+describe("WorkspaceTree — Open a folder → New view for each imported folder", () => {
+  const openFolder = () =>
+    userEvent.setup().click(screen.getByRole("button", { name: "Open a folder" }));
+
+  // Immer autofreezes the actions object, so it is swapped via setState (not `vi.spyOn`) for
+  // pass-through wrappers that log into one shared list; the original comes back after each test.
+  let log: string[];
+  let restore: () => void;
+  beforeEach(() => {
+    log = [];
+    const actions = ws();
+    useAppStore.setState((s) => {
+      s.workspaceActions = {
+        ...actions,
+        noteFolderImported: (path) => {
+          log.push(`noteFolderImported:${path}`);
+          actions.noteFolderImported(path);
+        },
+        addBrowseRoot: (path) => {
+          log.push(`addBrowseRoot:${path}`);
+          actions.addBrowseRoot(path);
+        },
+      };
+    });
+    restore = () =>
+      useAppStore.setState((s) => {
+        s.workspaceActions = actions;
+      });
+  });
+  afterEach(() => restore());
+
+  it("🔴 a picked folder is noted as imported and opened as a browse root", async () => {
+    serve({ "/picked": [] });
+    dialog.open.mockResolvedValue("/picked");
+    render(<WorkspaceTree />);
+
+    await openFolder();
+
+    expect(log).toEqual(["noteFolderImported:/picked", "addBrowseRoot:/picked"]);
+    expect(state().browseRoots).toEqual(["/picked"]);
+  });
+
+  it("a cancelled picker notes nothing and opens nothing", async () => {
+    dialog.open.mockResolvedValue(null);
+    render(<WorkspaceTree />);
+
+    await openFolder();
+
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    expect(log).toEqual([]);
+    expect(state().views.map((v) => v.name)).toEqual(["View 1"]);
+  });
+
+  it("with the setting on, the opened folder gets its own view, made active", async () => {
+    serve({ "/w/picked": [] });
+    dialog.open.mockResolvedValue("/w/picked");
+    act(() => ws().setNewViewPerFolder(true));
+    render(<WorkspaceTree />);
+
+    await openFolder();
+
+    const s = state();
+    expect(s.views.map((v) => v.name)).toEqual(["View 1", "picked"]);
+    expect(s.views.find((v) => v.id === s.activeViewId)).toMatchObject({
+      name: "picked",
+      project: "/w/picked",
+    });
+  });
+
+  it("with the setting off, opening a folder leaves the views alone", async () => {
+    serve({ "/w/picked": [] });
+    dialog.open.mockResolvedValue("/w/picked");
+    render(<WorkspaceTree />);
+    const active = state().activeViewId;
+
+    await openFolder();
+
+    expect(state().views.map((v) => v.name)).toEqual(["View 1"]);
+    expect(state().activeViewId).toBe(active);
+  });
+});
+
 describe("WorkspaceTree — per-root tree body", () => {
   it("loads a root's children and lists directories before files", async () => {
     serve({

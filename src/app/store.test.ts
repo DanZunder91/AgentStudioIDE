@@ -9,6 +9,8 @@ const terminal = vi.hoisted(() => ({
   configureTerminal: vi.fn(),
   dispose: vi.fn(),
   setDefaultTerminalCwd: vi.fn(),
+  // The registry's PTY metadata: "Separate views by project" reads a plain terminal's cwd here.
+  getTerminalMeta: vi.fn(),
 }));
 
 vi.mock("../features/terminal", () => terminal);
@@ -67,6 +69,7 @@ import {
   activeFilePath,
   findNode,
   fractionalRectOfLeaf,
+  hydrateCenterLayout,
   layoutActions,
   leafOfTab,
   leavesOf,
@@ -78,6 +81,7 @@ import {
   RAIL_MIN_W,
   replaceNode,
   layoutPrefsBlob,
+  serializeCenterLayout,
   useAppStore,
   viewTabIds,
   workspaceRoots,
@@ -196,6 +200,7 @@ beforeEach(() => {
   terminal.configureTerminal.mockClear();
   terminal.dispose.mockClear();
   terminal.setDefaultTerminalCwd.mockClear();
+  terminal.getTerminalMeta.mockReset();
   apiStoreIpc.loadApiStore.mockClear();
   apiStoreIpc.saveApiStore.mockClear();
   historyIpc.loadApiHistory.mockClear();
@@ -6060,6 +6065,419 @@ describe("views — one bar entry, one whole layout", () => {
     act().createView();
     const refreshed = state().views[0];
     expect(leavesOf(refreshed.layout)).toHaveLength(2);
+  });
+});
+
+/* ═════════════════════ views per project (folder import, Separate) ═════════════════════ */
+
+/** `ensureProjectView`, `noteFolderImported` and `separateViewsByProject`: views made for a
+ * project carry `project`, are found again by it, and moving tabs into them never touches a tab
+ * record or a terminal. The pure planning is pinned in `projectViews.test.ts`. */
+describe("views per project", () => {
+  const ws = () => useAppStore.getState().workspaceActions;
+  const fleet = () => useAppStore.getState().agentActions;
+
+  const views = () => state().views;
+  const viewNamed = (name: string): ViewSnapshot => {
+    const view = views().find((v) => v.name === name);
+    expect(view, `no view named ${name}; have ${JSON.stringify(views().map((v) => v.name))}`)
+      .toBeDefined();
+    return view as ViewSnapshot;
+  };
+  const tabsIn = (name: string): TabId[] => viewTabIds(state(), viewNamed(name).id);
+  const activeName = () => views().find((v) => v.id === state().activeViewId)?.name;
+
+  /** The views of the last blob handed to `saveLayoutPrefs`. */
+  const lastSavedViews = () => {
+    const calls = layoutPrefsIpc.saveLayoutPrefs.mock.calls;
+    expect(calls.length, "saveLayoutPrefs should have run").toBeGreaterThan(0);
+    return (calls[calls.length - 1][0] as { views: Array<Record<string, unknown>> }).views;
+  };
+
+  /** The tab every view's tree holds, against `tabs`: no orphan, no duplicate, anywhere. */
+  const assertNoOrphans = (where: string): void => {
+    const inTrees = views().flatMap((v) => viewTabIds(state(), v.id));
+    expect(new Set(inTrees).size, `${where}: a tab id sits in two panes`).toBe(inTrees.length);
+    expect([...inTrees].sort(), `${where}: tabs vs trees`).toEqual(
+      (Object.keys(state().tabs) as TabId[]).sort(),
+    );
+  };
+
+  /** What the terminal registry reports as each PTY's cwd (null for any other terminal). */
+  const ptyCwds = new Map<TerminalId, string>();
+  const setPtyCwd = (tabId: TabId, cwd: string): void => {
+    ptyCwds.set(terminalIdOfTab(tabId), cwd);
+  };
+
+  const agentTab = (agentId: AgentId): TabId =>
+    (Object.values(state().tabs).find(
+      (t) => t.ref.kind === "agent-terminal" && t.ref.agentId === agentId,
+    ) as Tab).id;
+
+  beforeEach(() => {
+    ptyCwds.clear();
+    terminal.getTerminalMeta.mockImplementation((id: TerminalId) =>
+      ptyCwds.has(id) ? ({ cwd: ptyCwds.get(id) } as TerminalMeta) : null,
+    );
+    useAppStore.setState((s) => {
+      s.folderOrder = [];
+      s.focusFollowsAgent = false;
+    });
+  });
+
+  /** "View 1" (two panes) holds the xray and yankee agents, a shell under /w/xray/sub and an API
+   * tab (left), and an editor under /w/yankee (right, focused); hand-made "Scratch" holds an xray
+   * README. Roots: /w/xray, /w/yankee (the agents' cwds). */
+  function mixedFixture() {
+    const xray = fleet().createAgent({ cwd: "/w/xray" });
+    const yankee = fleet().createAgent({ cwd: "/w/yankee" });
+    const left = state().focusedPaneId;
+    const shell = act().openTerminalTab({ cwd: "/w/xray/sub" });
+    setPtyCwd(shell, "/w/xray/sub");
+    const api = act().openApiRequestTab();
+    const right = act().splitPane(left, "row");
+    const editor = act().openEditorTab("/w/yankee/src/main.ts");
+    const home = state().activeViewId;
+    const scratch = act().createView("Scratch");
+    const notes = act().openEditorTab("/w/xray/README.md");
+    act().activateView(home);
+    layoutPrefsIpc.saveLayoutPrefs.mockClear();
+    return {
+      xrayTab: agentTab(xray),
+      yankeeTab: agentTab(yankee),
+      shell,
+      api,
+      editor,
+      notes,
+      home,
+      scratch,
+      left,
+      right,
+    };
+  }
+
+  /* ──────────────────────────── separateViewsByProject ──────────────────────────── */
+
+  it("moves every tab into its project's view and leaves tabs with no project where they are", () => {
+    const f = mixedFixture();
+    const tabsBefore = state().tabs;
+
+    act().separateViewsByProject();
+
+    // One view per project, named after the folder, carrying the project, in roots order.
+    expect(views().map((v) => [v.name, v.project])).toEqual([
+      ["View 1", undefined],
+      ["xray", "/w/xray"],
+      ["yankee", "/w/yankee"],
+    ]);
+    // Each holds exactly its own tabs, in their old visual order (View 1 first, then Scratch).
+    expect(tabsIn("xray")).toEqual([f.xrayTab, f.shell, f.notes]);
+    expect(tabsIn("yankee")).toEqual([f.yankeeTab, f.editor]);
+    // The API tab has no project: it stays, so its view stays; the emptied right pane is pruned.
+    expect(tabsIn("View 1")).toEqual([f.api]);
+    expect(leavesOf(viewNamed("View 1").layout)).toHaveLength(1);
+    // Scratch was emptied and has no project: closed.
+    expect(views().some((v) => v.id === f.scratch)).toBe(false);
+    // Moved, not reopened: the same records, nothing disposed, no orphans.
+    expect(state().tabs).toBe(tabsBefore);
+    expect(terminal.dispose).not.toHaveBeenCalled();
+    assertNoOrphans("after separating");
+    assertLiveStoreInvariants("after separating");
+    // One persist, and the blob carries `project` on the new views only.
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenCalledTimes(1);
+    expect(lastSavedViews().map((v) => [v.name, v.project])).toEqual([
+      ["View 1", undefined],
+      ["xray", "/w/xray"],
+      ["yankee", "/w/yankee"],
+    ]);
+    expect(lastSavedViews()[0]).not.toHaveProperty("project");
+  });
+
+  it("brings the view holding the on-screen tab on screen, with that tab still selected", () => {
+    const f = mixedFixture();
+    act().setActiveTab(f.left, f.shell);
+
+    act().separateViewsByProject();
+
+    expect(activeName()).toBe("xray");
+    // `notes` moved into the same pane after `shell`; the user still looks at `shell`.
+    const leaf = leafById(state().focusedPaneId);
+    expect(leaf.tabIds).toEqual([f.xrayTab, f.shell, f.notes]);
+    expect(leaf.activeTabId).toBe(f.shell);
+    assertLiveStoreInvariants("after separating from the shell");
+  });
+
+  it("follows the on-screen tab even when it does not move", () => {
+    const f = mixedFixture();
+    act().setActiveTab(f.left, f.api);
+
+    act().separateViewsByProject();
+
+    expect(activeName()).toBe("View 1");
+    expect(leafById(state().focusedPaneId).activeTabId).toBe(f.api);
+  });
+
+  it("with nothing on screen, keeps the active view when it survives", () => {
+    act().openApiRequestTab();
+    act().openEditorTab("/w/xray/a.ts");
+    act().splitPane(state().focusedPaneId, "row"); // a new, empty, focused pane
+    useAppStore.setState((s) => {
+      s.browseRoots = ["/w/xray"];
+    });
+
+    act().separateViewsByProject();
+
+    // Not the xray view (the "first project view" fallback): View 1 still holds the API tab.
+    expect(activeName()).toBe("View 1");
+    expect(tabsIn("xray")).toHaveLength(1);
+  });
+
+  it("with nothing on screen and the active view closed, shows the first project's view", () => {
+    useAppStore.setState((s) => {
+      s.browseRoots = ["/w/yankee", "/w/xray"];
+    });
+    act().openEditorTab("/w/xray/a.ts");
+    act().openEditorTab("/w/yankee/b.ts");
+    act().createView("Empty"); // active, nothing in it
+
+    act().separateViewsByProject();
+
+    // Both hand-made views are empty now (one emptied, one already was): both closed.
+    expect(views().map((v) => v.name)).toEqual(["yankee", "xray"]);
+    expect(activeName()).toBe("yankee");
+    assertLiveStoreInvariants("after closing the active view");
+  });
+
+  it("is idempotent: a second run changes nothing and persists nothing", () => {
+    mixedFixture();
+    act().separateViewsByProject();
+    const before = state();
+    layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+    act().separateViewsByProject();
+
+    expect(state()).toBe(before);
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when every tab is home or has no project; an empty view then stays", () => {
+    fleet().createAgent({ cwd: "/w/xray" });
+    act().openApiRequestTab();
+    act().openEditorTab("/elsewhere/notes.md");
+    const shell = act().openTerminalTab(); // the registry knows no cwd for it
+    act().createView("Spare"); // empty and hand-made, but nothing moves, so it stays
+    // Put the agent's own tab home first, so only the no-project tabs are left.
+    const xrayView = act().ensureProjectView("/w/xray");
+    act().moveTabToView(agentTab(state().rootAgentIds[0]), xrayView);
+    const before = state();
+    layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+    act().separateViewsByProject();
+
+    expect(state()).toBe(before);
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+    expect(tabsIn("View 1")).toContain(shell);
+  });
+
+  it("reuses the existing project view, and tabs already home keep their pane", () => {
+    const f = mixedFixture();
+    // An xray view with a split: the agent sits in its left pane, focus on the empty right.
+    const xrayView = act().ensureProjectView("/w/xray");
+    act().moveTabToView(f.xrayTab, xrayView);
+    const homePane = state().focusedPaneId;
+    const landing = act().splitPane(homePane, "row");
+    act().activateView(f.home);
+
+    act().separateViewsByProject();
+
+    expect(views().filter((v) => v.project === "/w/xray").map((v) => v.id)).toEqual([xrayView]);
+    act().activateView(xrayView);
+    expect(leafById(homePane).tabIds).toEqual([f.xrayTab]);
+    expect(leafById(landing).tabIds).toEqual([f.shell, f.notes]);
+    assertNoOrphans("after reusing a project view");
+  });
+
+  it("resolves a tab to the innermost root, and a sub-agent's activity tab to its root's", () => {
+    const xray = fleet().createAgent({ cwd: "/w/xray" });
+    fleet().applyAgentEvent({
+      t: "subagent_spawned",
+      parentId: xray,
+      childAgentId: asAgentId("kid"),
+      title: "kid",
+      cwd: "/ignored",
+      branch: "trunk",
+      runtime: "claude-code",
+    });
+    fleet().selectAgent(asAgentId("kid")); // opens the activity tab
+    const activity = Object.values(state().tabs).find((t) => t.kind === "agent-activity") as Tab;
+    const shell = act().openTerminalTab();
+    setPtyCwd(shell, "/w/xray/sub/deep");
+    useAppStore.setState((s) => {
+      s.browseRoots = ["/w/xray/sub"];
+    });
+
+    act().separateViewsByProject();
+
+    expect(tabsIn("xray")).toEqual([agentTab(xray), activity.id]);
+    expect(tabsIn("sub")).toEqual([shell]);
+  });
+
+  it("disambiguates a name a surviving view already uses; a closing view frees it", () => {
+    act().createView("yankee"); // hand-made, keeps an API tab, so it survives
+    act().openApiRequestTab();
+    act().openEditorTab("/w/yankee/a.ts");
+    act().activateView(views()[0].id);
+    act().openEditorTab("/w/xray/b.ts");
+    useAppStore.setState((s) => {
+      s.browseRoots = ["/w/xray", "/w/yankee"];
+      s.views[0].name = "xray"; // the hand-made view the xray tab leaves: it closes
+    });
+
+    act().separateViewsByProject();
+
+    expect(views().map((v) => [v.name, v.project ?? null])).toEqual([
+      ["yankee", null],
+      ["xray", "/w/xray"],
+      ["yankee (w)", "/w/yankee"],
+    ]);
+  });
+
+  /* ──────────────────────────── ensureProjectView ──────────────────────────── */
+
+  it("ensureProjectView creates a view named after the folder, activated and persisted", () => {
+    const first = state().activeViewId;
+    const tab = act().openTerminalTab();
+
+    const id = act().ensureProjectView("/w/xray");
+
+    expect(state().activeViewId).toBe(id);
+    expect(views().map((v) => [v.id, v.name, v.project])).toEqual([
+      [first, "View 1", undefined],
+      [id, "xray", "/w/xray"],
+    ]);
+    expect(viewTabIds(state(), first)).toEqual([tab]); // the old view was written back
+    expect(lastSavedViews()[1]).toMatchObject({ id, name: "xray", project: "/w/xray" });
+  });
+
+  it("ensureProjectView activates the existing project view instead of making another", () => {
+    const id = act().ensureProjectView("/w/xray");
+    const tab = act().openTerminalTab();
+    act().activateView(views()[0].id);
+    layoutPrefsIpc.saveLayoutPrefs.mockClear();
+
+    expect(act().ensureProjectView("/w/xray")).toBe(id);
+
+    expect(views()).toHaveLength(2);
+    expect(state().activeViewId).toBe(id);
+    expect(allTabIdsInTree(state().layout)).toEqual([tab]);
+    expect(layoutPrefsIpc.saveLayoutPrefs).toHaveBeenCalled();
+  });
+
+  it("ensureProjectView matches by project, never by name", () => {
+    const handMade = act().createView("xray");
+
+    const id = act().ensureProjectView("/w/xray");
+
+    expect(id).not.toBe(handMade);
+    expect(views().map((v) => [v.name, v.project])).toEqual([
+      ["View 1", undefined],
+      ["xray", undefined],
+      ["xray", "/w/xray"],
+    ]);
+  });
+
+  /* ──────────────────────────── noteFolderImported ──────────────────────────── */
+
+  it("ensureProjectView names a view for a folder with no name (a drive root) by its path", () => {
+    const id = act().ensureProjectView("/");
+
+    expect(views().find((v) => v.id === id)).toMatchObject({ name: "/", project: "/" });
+    expect(views().map((v) => v.name)).toEqual(["View 1", "/"]);
+  });
+
+  it("an agent tab whose agent record is gone has no project and stays in its view", () => {
+    const xray = fleet().createAgent({ cwd: "/w/xray" });
+    const ghost = fleet().createAgent({ cwd: "/w/ghost" });
+    const xrayTab = agentTab(xray);
+    const ghostTab = agentTab(ghost);
+    useAppStore.setState((s) => {
+      delete s.agents[ghost];
+      s.rootAgentIds = s.rootAgentIds.filter((id) => id !== ghost);
+    });
+
+    act().separateViewsByProject();
+
+    expect(views().map((v) => [v.name, v.project])).toEqual([
+      ["View 1", undefined],
+      ["xray", "/w/xray"],
+    ]);
+    expect(tabsIn("xray")).toEqual([xrayTab]);
+    expect(tabsIn("View 1")).toEqual([ghostTab]);
+  });
+
+  it("noteFolderImported does nothing while 'new view per folder' is off", () => {
+    const before = state();
+
+    ws().noteFolderImported("/w/xray");
+
+    expect(state()).toBe(before);
+    expect(layoutPrefsIpc.saveLayoutPrefs).not.toHaveBeenCalled();
+  });
+
+  it("noteFolderImported switches to the folder's view when on, reusing it the second time", () => {
+    ws().setNewViewPerFolder(true);
+    expect(state().newViewPerFolder).toBe(true);
+    expect(layoutPrefsBlob(state()).newViewPerFolder).toBe(true);
+    const home = state().activeViewId;
+
+    ws().noteFolderImported("/w/xray");
+    const made = state().activeViewId;
+    expect(made).not.toBe(home);
+    expect(views().find((v) => v.id === made)).toMatchObject({ name: "xray", project: "/w/xray" });
+
+    act().activateView(home);
+    ws().noteFolderImported("/w/xray");
+    expect(state().activeViewId).toBe(made);
+    expect(views()).toHaveLength(2);
+  });
+
+  it("setNewViewPerFolder persists both ways", () => {
+    ws().setNewViewPerFolder(true);
+    expect(
+      (layoutPrefsIpc.saveLayoutPrefs.mock.calls.at(-1)?.[0] as { newViewPerFolder: boolean })
+        .newViewPerFolder,
+    ).toBe(true);
+    ws().setNewViewPerFolder(false);
+    expect(state().newViewPerFolder).toBe(false);
+    expect(
+      (layoutPrefsIpc.saveLayoutPrefs.mock.calls.at(-1)?.[0] as { newViewPerFolder: boolean })
+        .newViewPerFolder,
+    ).toBe(false);
+  });
+
+  it("applyLayoutPrefs reads newViewPerFolder: true turns it on, absent turns it back off", () => {
+    const prefs = { folderOrder: [], collapsedFolders: [], collapsedRoots: [] };
+    ws().applyLayoutPrefs({ ...prefs, newViewPerFolder: true });
+    expect(state().newViewPerFolder).toBe(true);
+    ws().applyLayoutPrefs(prefs);
+    expect(state().newViewPerFolder).toBe(false);
+  });
+
+  /* ──────────────────────────── persistence ──────────────────────────── */
+
+  it("a view's project survives serialize → hydrate; a hand-made view has no project key", () => {
+    act().ensureProjectView("/w/xray");
+
+    const saved = serializeCenterLayout(state());
+    expect(saved.views[0]).not.toHaveProperty("project");
+    expect(saved.views[1]).toMatchObject({ name: "xray", project: "/w/xray" });
+
+    const { views: back } = hydrateCenterLayout(saved.views);
+    expect(back.map((v) => [v.name, v.project])).toEqual([
+      ["View 1", undefined],
+      ["xray", "/w/xray"],
+    ]);
+    expect(back[0]).not.toHaveProperty("project");
   });
 });
 

@@ -17,6 +17,7 @@ enableMapSet();
 import {
   configureTerminal,
   dispose,
+  getTerminalMeta,
   setDefaultTerminalCwd,
 } from "../features/terminal";
 import type { TerminalSpawnOptions } from "../features/terminal";
@@ -48,6 +49,8 @@ import {
 // "Select Opened File" crosshair). `rootContaining` picks the longest
 // root that owns a path, so `revealActiveFile` can un-collapse the right folder.
 import { rootContaining } from "./revealPath";
+// "Separate views by project": the pure planner (who owns each tab, what moves, names, closes).
+import { planProjectViews } from "./projectViews";
 // The API client's response wire type. Type-only, so this pulls in
 // no runtime dependency on the feature — the store just holds the last response.
 import type { HttpResponse } from "../features/api/httpIpc";
@@ -281,6 +284,7 @@ export function layoutPrefsBlob(s: AppStore): LayoutPrefs {
     collapsedRoots: [...s.collapsedRoots],
     focusFollowsAgent: s.focusFollowsAgent,
     focusFollowsFilesOnly: s.focusFollowsFilesOnly,
+    newViewPerFolder: s.newViewPerFolder,
     defaultAgentRuntime: s.defaultAgentRuntime,
     alwaysUseDefaultAgent: s.alwaysUseDefaultAgent,
     railGroupStyle: s.railGroupStyle,
@@ -508,6 +512,9 @@ export interface ViewSnapshot {
   name: string;
   layout: PaneNode;
   focusedPaneId: PaneId;
+  /** The project folder this view was made for (folder import, Separate views by project); absent
+   * for a hand-made view. Persisted, so a re-imported project finds its view again. */
+  project?: string;
 }
 
 /** A close waiting on the user because it would kill a busy terminal. One record, not a `TabId`
@@ -661,6 +668,12 @@ export interface LayoutActions {
   /** Move `viewId` just before `beforeViewId` (end if null) via the shared `moveBefore`, like
    * `moveRootAgent`/`moveFolder`. No-op for an unknown `viewId`. */
   reorderViews(viewId: ViewId, beforeViewId: ViewId | null): void;
+  /** The view made for `project` (matched by `ViewSnapshot.project`), else a new one named after
+   * the folder; activated, persisted. Returns its id. */
+  ensureProjectView(project: string): ViewId;
+  /** One view per project: every tab that belongs to a workspace root moves into that project's
+   * view (found or created); tabs with no project stay put; hand-made views left empty close. */
+  separateViewsByProject(): void;
   /** Boot only: restore persisted views and their arrangement, no persist. Leaves come back empty;
    * their terminals wait in `pendingRestore` for `rebuildTerminalTabs`. Empty `views` (a first
    * launch) is a no-op that keeps the boot view. */
@@ -751,6 +764,8 @@ export interface WorkspaceState {
   /** Persisted sub-option of `focusFollowsAgent`: the follow collapses and reveals in the Files
    * rail only; the Agents rail never collapses, it only expands the agent's own folder. */
   focusFollowsFilesOnly: boolean;
+  /** Persisted: importing a folder gives it its own view (`noteFolderImported`). Off by default. */
+  newViewPerFolder: boolean;
   /** Default agent runtime used by quick-launch (⚡) and any `createAgent` call that does not
    * specify an explicit `runtime`. Persisted in `layout-prefs.json`. */
   defaultAgentRuntime: AgentRuntimeId;
@@ -793,6 +808,11 @@ export interface WorkspaceActions {
   /** Set and persist the Files-only sub-option. Turning it on (follow on) expands every Agents-rail
    * folder; either way the follow re-applies to the current selection. */
   setFocusFollowsFilesOnly(on: boolean): void;
+  /** Set and persist "new view for each imported folder". */
+  setNewViewPerFolder(on: boolean): void;
+  /** A folder was just imported (Agents `+`, Files Open folder): with `newViewPerFolder` on, switch
+   * to its project view, creating it if needed. Call BEFORE anything opens a tab for it. */
+  noteFolderImported(path: string): void;
   /** Set the default agent runtime used by quick-launch (⚡) and persist it. */
   setDefaultAgentRuntime(runtime: AgentRuntimeId): void;
   /** Set and persist "don't ask, always use the default agent". */
@@ -2595,9 +2615,10 @@ function nextViewName(views: readonly ViewSnapshot[]): string {
 }
 
 /** A fresh view around one empty pane. */
-function makeView(name: string): ViewSnapshot {
+function makeView(name: string, project?: string): ViewSnapshot {
   const leaf = makeLeaf();
-  return { id: asViewId(newId()), name, layout: leaf, focusedPaneId: leaf.id };
+  // `project` only when set: a hand-made view keeps the exact shape it always had.
+  return { id: asViewId(newId()), name, layout: leaf, focusedPaneId: leaf.id, ...(project ? { project } : {}) };
 }
 
 /** `tree` with `tabIds` appended to `paneId`'s leaf, made active. Rebuilds via `replaceNode`
@@ -2638,6 +2659,108 @@ function sweepTabsFromInactiveViews(
     view.layout = tree;
     view.focusedPaneId = focusedOrFirst(tree, view.focusedPaneId);
   }
+}
+
+/** `moveTabToView`'s edit on a draft: `tabId` into `viewId`'s focused pane, its emptied source
+ * pane pruned. No-op for an unknown id or the tab's own focused pane. */
+function moveTabIntoView(s: LayoutState, tabId: TabId, viewId: ViewId): void {
+  const target = s.views.find((v) => v.id === viewId);
+  if (!target) return;
+
+  // Locate the tab and snapshot its tree in ONE pass, so the tree we
+  // searched is the tree we rebuild (a second lookup would have an
+  // unreachable "not found" arm).
+  let found: { view: ViewSnapshot; tree: PaneNode; from: LeafNode } | null =
+    null;
+  for (const view of s.views) {
+    const tree = plainTree(liveTreeOfView(s, view));
+    const from = leafOfTab(tree, tabId);
+    if (from) {
+      found = { view, tree, from };
+      break;
+    }
+  }
+  if (!found) return; // no view holds this tab
+
+  const sameView = found.view.id === target.id;
+  // Already sitting in the destination pane — the user asked for
+  // nothing. (Cross-view, `from.id` can never equal the target's focus.)
+  if (sameView && found.from.id === focusOfView(s, target)) return;
+
+  // ONE emptiness rule: the same detach `closeTab`/`moveTab` use, so a
+  // pane that empties behind the tab is pruned identically.
+  const detached = withTabDetached(found.tree, found.from, tabId);
+  const source = canonicalize(detached.layout, detached.prune);
+
+  // Within one view the two edits compose on a single tree.
+  const targetTree = sameView
+    ? source
+    : plainTree(liveTreeOfView(s, target));
+  const landing = focusedOrFirst(targetTree, focusOfView(s, target));
+  const attached = withTabsAttached(targetTree, landing, [tabId]);
+
+  if (!sameView) {
+    writeViewTree(
+      s,
+      found.view,
+      source,
+      focusedOrFirst(source, focusOfView(s, found.view)),
+    );
+  }
+  writeViewTree(s, target, attached, landing);
+  // `tabs` is untouched on every path above — that is the point: the
+  // Tab record, its TerminalId and its PTY never move.
+}
+
+/** Make `tabId` its pane's active tab again in `view`, which holds it: a later move into the same
+ * pane took the selection. No-op when it still has it. */
+function reselectTab(s: LayoutState, view: ViewSnapshot, tabId: TabId): void {
+  const tree = plainTree(liveTreeOfView(s, view));
+  const leaf = leafOfTab(tree, tabId) as LeafNode;
+  if (leaf.activeTabId === tabId) return;
+  const reselected = replaceNode(tree, leaf.id, () => ({ ...leaf, activeTabId: tabId }));
+  writeViewTree(s, view, reselected, focusOfView(s, view));
+}
+
+/** A move resolved to a view id (an existing view, or one minted for the producer). */
+interface ViewMove {
+  viewId: ViewId;
+  tabIds: readonly TabId[];
+}
+
+/** `separateViewsByProject`'s edit on a draft: append `created`, move each tab as `moveTabToView`
+ * would, then show the view holding the tab that was on screen (else the active view if it stays,
+ * else the first move's view) and drop `closes`, which are empty by then. */
+function applyProjectViews(
+  s: LayoutState,
+  moves: readonly ViewMove[],
+  created: readonly ViewSnapshot[],
+  closes: ReadonlySet<ViewId>,
+): void {
+  const onScreen = targetLeaf(s, s.focusedPaneId).activeTabId;
+  s.views.push(...created);
+  for (const { viewId, tabIds } of moves) {
+    for (const tabId of tabIds) moveTabIntoView(s, tabId, viewId);
+  }
+
+  // The tab the user was on keeps the screen: its view, with it re-selected in its pane.
+  const holder =
+    onScreen === null
+      ? undefined
+      : s.views.find((v) => leafOfTab(liveTreeOfView(s, v), onScreen));
+  if (holder && onScreen !== null) reselectTab(s, holder, onScreen);
+
+  const nextId = holder?.id ?? (closes.has(s.activeViewId) ? moves[0].viewId : s.activeViewId);
+  if (nextId !== s.activeViewId) {
+    // Same order as `activateView`: write the outgoing view back before `layout` is reassigned.
+    writeBackActiveView(s);
+    const next = s.views.find((v) => v.id === nextId) as ViewSnapshot;
+    const tree = plainTree(next.layout);
+    s.layout = tree;
+    s.focusedPaneId = focusedOrFirst(tree, next.focusedPaneId);
+    s.activeViewId = nextId;
+  }
+  s.views = s.views.filter((v) => !closes.has(v.id));
 }
 
 /* ─────────────────── the center layout, across a restart ───────────────────
@@ -2724,6 +2847,7 @@ export function serializeCenterLayout(
     id: view.id,
     name: view.name,
     layout: serializePane(s, liveTreeOfView(s, view)),
+    ...(view.project ? { project: view.project } : {}),
   }));
   parkHeldAgents(s, views, parked);
   return { views, activeViewId: s.activeViewId };
@@ -2802,6 +2926,7 @@ export function hydrateCenterLayout(views: readonly PersistedView[]): {
         // Focus is not persisted (it would mean persisting pane ids to point
         // at); the first leaf is where a new terminal opens until the first click.
         focusedPaneId: leavesOf(layout)[0].id,
+        ...(view.project ? { project: view.project } : {}),
       };
     }),
     pendingRestore,
@@ -2854,6 +2979,7 @@ function initialWorkspaceState(): WorkspaceState {
     // Off by default (today's behaviour); seeded from the persisted store on boot.
     focusFollowsAgent: false,
     focusFollowsFilesOnly: false,
+    newViewPerFolder: false,
     defaultAgentRuntime: DEFAULT_AGENT_RUNTIME,
     alwaysUseDefaultAgent: false,
     railGroupStyle: DEFAULT_RAIL_GROUP_STYLE,
@@ -4918,6 +5044,18 @@ export const useAppStore = create<AppStore>()(
           applyFocusFollow();
         },
 
+        setNewViewPerFolder: (on) => {
+          set((s) => {
+            s.newViewPerFolder = on;
+          });
+          persistLayoutPrefs(get);
+        },
+
+        noteFolderImported: (path) => {
+          if (!get().newViewPerFolder) return;
+          get().layoutActions.ensureProjectView(path);
+        },
+
         setDefaultAgentRuntime: (runtime) => {
           set((s) => {
             s.defaultAgentRuntime = runtime;
@@ -4956,6 +5094,7 @@ export const useAppStore = create<AppStore>()(
             s.collapsedRoots = new Set(prefs.collapsedRoots);
             s.focusFollowsAgent = prefs.focusFollowsAgent ?? false;
             s.focusFollowsFilesOnly = prefs.focusFollowsFilesOnly === true;
+            s.newViewPerFolder = prefs.newViewPerFolder === true;
             s.defaultAgentRuntime = normalizeAgentRuntime(prefs.defaultAgentRuntime);
             s.alwaysUseDefaultAgent = prefs.alwaysUseDefaultAgent === true;
             // An older file has no style (null/absent), a newer build's may be one this
@@ -6142,52 +6281,59 @@ export const useAppStore = create<AppStore>()(
 
         moveTabToView: (tabId, viewId) => {
           set((s) => {
-            const target = s.views.find((v) => v.id === viewId);
-            if (!target) return;
+            moveTabIntoView(s, tabId, viewId);
+          });
+          persistLayoutPrefs(get);
+        },
 
-            // Locate the tab and snapshot its tree in ONE pass, so the tree we
-            // searched is the tree we rebuild (a second lookup would have an
-            // unreachable "not found" arm).
-            let found: { view: ViewSnapshot; tree: PaneNode; from: LeafNode } | null =
-              null;
-            for (const view of s.views) {
-              const tree = plainTree(liveTreeOfView(s, view));
-              const from = leafOfTab(tree, tabId);
-              if (from) {
-                found = { view, tree, from };
-                break;
-              }
-            }
-            if (!found) return; // no view holds this tab
+        ensureProjectView: (project) => {
+          const existing = get().views.find((v) => v.project === project);
+          if (existing) {
+            get().layoutActions.activateView(existing.id);
+            return existing.id;
+          }
+          const view = makeView(folderName(project) ?? project, project);
+          set((s) => {
+            // Same order as `createView`: snapshot the outgoing view before `layout` is reassigned.
+            writeBackActiveView(s);
+            s.views.push(view);
+            s.layout = view.layout;
+            s.focusedPaneId = view.focusedPaneId;
+            s.activeViewId = view.id;
+          });
+          persistLayoutPrefs(get);
+          return view.id;
+        },
 
-            const sameView = found.view.id === target.id;
-            // Already sitting in the destination pane — the user asked for
-            // nothing. (Cross-view, `from.id` can never equal the target's focus.)
-            if (sameView && found.from.id === focusOfView(s, target)) return;
-
-            // ONE emptiness rule: the same detach `closeTab`/`moveTab` use, so a
-            // pane that empties behind the tab is pruned identically.
-            const detached = withTabDetached(found.tree, found.from, tabId);
-            const source = canonicalize(detached.layout, detached.prune);
-
-            // Within one view the two edits compose on a single tree.
-            const targetTree = sameView
-              ? source
-              : plainTree(liveTreeOfView(s, target));
-            const landing = focusedOrFirst(targetTree, focusOfView(s, target));
-            const attached = withTabsAttached(targetTree, landing, [tabId]);
-
-            if (!sameView) {
-              writeViewTree(
-                s,
-                found.view,
-                source,
-                focusedOrFirst(source, focusOfView(s, found.view)),
-              );
-            }
-            writeViewTree(s, target, attached, landing);
-            // `tabs` is untouched on every path above — that is the point: the
-            // Tab record, its TerminalId and its PTY never move.
+        separateViewsByProject: () => {
+          const now = get();
+          const plan = planProjectViews(
+            workspaceRoots(now),
+            now.views.map((v) => ({
+              id: v.id,
+              name: v.name,
+              project: v.project,
+              tabIds: viewTabIds(now, v.id),
+            })),
+            now.tabs,
+            {
+              rootCwdOfAgent: (agentId) => rootOf(now.agents, agentId)?.cwd || null,
+              // A plain terminal's cwd lives in the registry, not the store.
+              cwdOfTerminal: (terminalId) => getTerminalMeta(terminalId)?.cwd || null,
+            },
+          );
+          // Everything is already home (or nothing has a project): no change, no persist.
+          if (plan.moves.length === 0) return;
+          // New views are minted outside the producer, like `createView`.
+          const created: ViewSnapshot[] = [];
+          const moves = plan.moves.map(({ project, viewId, name, tabIds }): ViewMove => {
+            if (viewId) return { viewId, tabIds };
+            const view = makeView(name, project);
+            created.push(view);
+            return { viewId: view.id, tabIds };
+          });
+          set((s) => {
+            applyProjectViews(s, moves, created, new Set(plan.closes));
           });
           persistLayoutPrefs(get);
         },

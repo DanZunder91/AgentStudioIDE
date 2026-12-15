@@ -50,6 +50,9 @@ export default defineConfig({
         // The pure path logic behind "Reveal active file" (root ownership +
         // ancestor chain) — pure, property-tested, so its tests gate.
         "src/app/revealPath.ts",
+        // The pure planner behind "Separate views by project" (which root owns each tab, what
+        // moves, which views close). Measured 100% before joining.
+        "src/app/projectViews.ts",
         // Guard against the webview's Back/Forward page menu; measured 100% before joining.
         "src/app/nativeContextMenu.ts",
         // Tab tear-off: the move protocol, the gesture geometry, the window boot and the

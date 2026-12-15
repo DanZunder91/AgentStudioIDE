@@ -3,7 +3,7 @@
 
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const terminal = vi.hoisted(() => ({
   configureTerminal: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("../usage/agyUsageStore", () => ({
   startAgyUsagePolling: vi.fn(() => vi.fn()),
 }));
 
-import { useAppStore } from "../../app/store";
+import { useAppStore, viewTabIds } from "../../app/store";
 import type { AgentEvent, AgentId } from "../../app/types";
 import { resetFleetStore, wireAgent } from "../../test/fleet-harness";
 import { resetStore } from "../../test/store-harness";
@@ -627,6 +627,100 @@ describe("LeftRail — \"Don't ask, always use\" (Settings)", () => {
     expect(screen.getByTestId("runtime-picker-menu")).toBeInTheDocument();
     expect(openProject()).toHaveAttribute("aria-expanded", "true");
     expect(dialog.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("LeftRail — New view for each imported folder (Settings)", () => {
+  const openProject = () => screen.getByRole("button", { name: "Open project folder" });
+  const pickClaude = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(openProject());
+    await user.click(screen.getByRole("menuitem", { name: /Claude/ }));
+  };
+
+  // Immer autofreezes the actions objects, so they are swapped via setState (not `vi.spyOn`) for
+  // pass-through wrappers that log into one shared list; the originals come back after each test.
+  let log: string[];
+  let restore: () => void;
+  beforeEach(() => {
+    log = [];
+    const { workspaceActions, agentActions } = state();
+    useAppStore.setState((s) => {
+      s.workspaceActions = {
+        ...workspaceActions,
+        noteFolderImported: (path) => {
+          log.push(`noteFolderImported:${path}`);
+          workspaceActions.noteFolderImported(path);
+        },
+      };
+      s.agentActions = {
+        ...agentActions,
+        createAgent: (args) => {
+          log.push(`createAgent:${args.cwd}`);
+          return agentActions.createAgent(args);
+        },
+      };
+    });
+    restore = () =>
+      useAppStore.setState((s) => {
+        s.workspaceActions = workspaceActions;
+        s.agentActions = agentActions;
+      });
+  });
+  afterEach(() => restore());
+
+  it("🔴 a picked folder is noted as imported BEFORE the agent launches in it", async () => {
+    const user = userEvent.setup();
+    dialog.open.mockResolvedValue("/w/chosen");
+    render(<LeftRail />);
+
+    await pickClaude(user);
+
+    expect(log).toEqual(["noteFolderImported:/w/chosen", "createAgent:/w/chosen"]);
+    expect(state().workspaceRoot).toBe("/w/chosen");
+  });
+
+  it("a cancelled picker notes nothing and launches nothing", async () => {
+    const user = userEvent.setup();
+    dialog.open.mockResolvedValue(null);
+    render(<LeftRail />);
+
+    await pickClaude(user);
+
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    expect(log).toEqual([]);
+    expect(state().views.map((v) => v.name)).toEqual(["View 1"]);
+  });
+
+  it("with the setting on, the new agent's terminal opens in the folder's own view", async () => {
+    const user = userEvent.setup();
+    dialog.open.mockResolvedValue("/w/chosen");
+    act(() => state().workspaceActions.setNewViewPerFolder(true));
+    render(<LeftRail />);
+    const bootView = state().activeViewId;
+
+    await pickClaude(user);
+
+    const s = state();
+    expect(s.views.map((v) => v.name)).toEqual(["View 1", "chosen"]);
+    const view = s.views.find((v) => v.id === s.activeViewId)!;
+    expect(view).toMatchObject({ name: "chosen", project: "/w/chosen" });
+    const agentTab = Object.values(s.tabs).find((t) => t.kind === "agent-terminal")!;
+    expect(viewTabIds(s, view.id)).toEqual([agentTab.id]);
+    expect(viewTabIds(s, bootView)).toEqual([]);
+  });
+
+  it("with the setting off, the agent's terminal stays in the active view", async () => {
+    const user = userEvent.setup();
+    dialog.open.mockResolvedValue("/w/chosen");
+    render(<LeftRail />);
+    const bootView = state().activeViewId;
+
+    await pickClaude(user);
+
+    const s = state();
+    expect(s.views.map((v) => v.name)).toEqual(["View 1"]);
+    expect(s.activeViewId).toBe(bootView);
+    expect(viewTabIds(s, bootView)).toHaveLength(1);
   });
 });
 
