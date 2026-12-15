@@ -132,6 +132,30 @@ describe("terminals blanked by a wake get their text back", () => {
     for (const id of [A, B]) expect(await row0OnScreen(hosts.get(id)!, id), `${id} row 0`).toBeLessThan(10);
   });
 
+  /** A terminal's WebGL canvas: the one in its screen holding a WebGL2 context (the link layer's is 2D). */
+  function glOf(id: TerminalId): WebGL2RenderingContext {
+    const canvases = Array.from(hosts.get(id)!.querySelectorAll<HTMLCanvasElement>(".xterm-screen canvas"));
+    const gl = canvases.map((c) => c.getContext("webgl2")).find((g): g is WebGL2RenderingContext => g !== null);
+    if (!gl) throw new Error(`terminal ${id} has no WebGL canvas`);
+    return gl;
+  }
+
+  it("a GPU process restart (contexts lost, atlas blank, contexts restored) recovers on the restore alone", async () => {
+    await twoTerminalsShowingText();
+    const atlas = atlasPage0(A);
+    atlas.getContext("2d")!.clearRect(0, 0, atlas.width, atlas.height);
+    const exts = [A, B].map((id) => glOf(id).getExtension("WEBGL_lose_context")!);
+    for (const ext of exts) ext.loseContext();
+    await settle(50);
+    for (const ext of exts) ext.restoreContext();
+    // No visibility change, focus or wake: only the restored contexts can start the rebuild.
+    await settle(REBUILD_DELAY_MS + 300);
+    for (const id of [A, B]) {
+      await expect.poll(() => row0OnScreen(hosts.get(id)!, id), { timeout: 3_000, interval: 150 }).toBeGreaterThan(50);
+    }
+    expect([getRendererKind(A), getRendererKind(B)], "restored, not degraded to DOM").toEqual(["webgl", "webgl"]);
+  });
+
   it("hidden → visible rebuilds the shared atlas, and both terminals show their text again", async () => {
     await twoTerminalsShowingText();
     await blankTheAtlasLikeAWake();

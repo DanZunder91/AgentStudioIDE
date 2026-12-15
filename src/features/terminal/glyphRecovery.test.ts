@@ -126,6 +126,23 @@ describe("installGlyphRecovery", () => {
     expect(rebuild).toHaveBeenCalledWith(["context-restored"]);
   });
 
+  it("coming back to the window after leaving it rebuilds; a focus with no blur before it does not", () => {
+    install();
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(REBUILD_DELAY_MS);
+    expect(rebuild).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(REBUILD_DELAY_MS);
+    expect(rebuild, "leaving the window is not a trigger").not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(REBUILD_DELAY_MS);
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(rebuild).toHaveBeenCalledWith(["focus"]);
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(REBUILD_DELAY_MS);
+    expect(rebuild, "a second focus without a blur between is not a return").toHaveBeenCalledTimes(1);
+  });
+
   it("after dispose nothing rebuilds: not a queued request, a wake, a show or a new request", () => {
     const r = install();
     r.request("context-restored");
@@ -134,6 +151,8 @@ describe("installGlyphRecovery", () => {
     sleepFor(50 * 60_000);
     setVisibility("hidden");
     setVisibility("visible");
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
     r.request("context-restored");
     vi.advanceTimersByTime(60_000);
     expect(rebuild).not.toHaveBeenCalled();
