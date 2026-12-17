@@ -41,9 +41,65 @@ pub const TLS_REJECTED: &str = "tls rejected → passthrough";
 /// slowloris client held a task and fd forever. Also bounds idle keep-alive connections.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The one pooled client for plain-HTTP forwarding.
+/// Keepalive on every upstream socket: one that died in a sleep or a Wi-Fi change never says so,
+/// and the OS default holds its two handles for two hours. These close it within 90 s.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(10);
+const KEEPALIVE_TRIES: u32 = 3;
+
+/// The one pooled client for plain-HTTP forwarding. Without a pool timer hyper never closes an
+/// idle connection, whatever its idle timeout says.
 pub fn plain_client() -> PlainClient {
-    hyper_util::client::legacy::Client::builder(TokioExecutor::new()).build_http()
+    let mut tcp = HttpConnector::new();
+    tcp.set_keepalive(Some(KEEPALIVE_IDLE));
+    tcp.set_keepalive_interval(Some(KEEPALIVE_EVERY));
+    tcp.set_keepalive_retries(Some(KEEPALIVE_TRIES));
+    hyper_util::client::legacy::Client::builder(TokioExecutor::new())
+        .pool_timer(TokioTimer::new())
+        .build(tcp)
+}
+
+/// Connect to an upstream, with keepalive ([`KEEPALIVE_IDLE`]).
+async fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
+    let tcp = TcpStream::connect((host, port)).await?;
+    let _ = tcp.set_nodelay(true);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_EVERY)
+        .with_retries(KEEPALIVE_TRIES);
+    let _ = socket2::SockRef::from(&tcp).set_tcp_keepalive(&keepalive);
+    Ok(tcp)
+}
+
+/// Ends a row whose work was dropped midway (the client left, or
+/// [`Netcap::reset_connections`](super::Netcap::reset_connections)); it would stay pending forever.
+struct RowGuard {
+    inner: Option<Arc<Inner>>,
+    id: u64,
+    started: Instant,
+}
+
+impl RowGuard {
+    fn new(inner: &Arc<Inner>, id: u64, started: Instant) -> Self {
+        RowGuard {
+            inner: Some(inner.clone()),
+            id,
+            started,
+        }
+    }
+
+    /// The row has someone else to end it now.
+    fn disarm(mut self) {
+        self.inner = None;
+    }
+}
+
+impl Drop for RowGuard {
+    fn drop(&mut self) {
+        if let Some(inner) = &self.inner {
+            inner.end_if_pending(self.id, self.started);
+        }
+    }
 }
 
 fn empty() -> PBody {
@@ -252,15 +308,21 @@ pub(crate) async fn serve(inner: Arc<Inner>, listener: TcpListener) {
         let inner = inner.clone();
         tokio::spawn(async move {
             let client = resolve_client(&inner, peer, tcp.local_addr().ok()).await;
+            let conns = inner.clone();
             let svc = service_fn(move |req| {
                 let (inner, client) = (inner.clone(), client.clone());
                 async move { handle(inner, req, client).await }
             });
-            let _ = hyper::server::conn::http1::Builder::new()
+            let conn = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(HEADER_READ_TIMEOUT)
                 .serve_connection(TokioIo::new(tcp), svc)
-                .with_upgrades()
+                .with_upgrades();
+            conns
+                .conns
+                .run(async {
+                    let _ = conn.await;
+                })
                 .await;
         });
     }
@@ -430,10 +492,9 @@ impl Ctx {
             .server_name
             .clone()
             .ok_or_else(|| "upstream: no TLS name".to_string())?;
-        let tcp = TcpStream::connect((self.host.as_str(), self.port))
+        let tcp = dial(&self.host, self.port)
             .await
             .map_err(|e| format!("upstream: {e}"))?;
-        let _ = tcp.set_nodelay(true);
         let tls = tls_connect(&self.inner, name, tcp, vec![alpn.to_vec()])
             .await
             .map_err(|e| format!("upstream tls: {e}"))?;
@@ -458,14 +519,15 @@ impl Ctx {
 
 async fn send(ctx: &Ctx, up: &Upstream, req: Request<PBody>) -> Result<Response<Incoming>, String> {
     match up {
-        Upstream::Pooled => ctx
-            .inner
-            .plain
-            .request(req)
-            .await
-            .map_err(|e| format!("upstream: {}", root_cause(&e))),
+        Upstream::Pooled => {
+            let plain = super::lock(&ctx.inner.plain).clone();
+            plain
+                .request(req)
+                .await
+                .map_err(|e| format!("upstream: {}", root_cause(&e)))
+        }
         Upstream::FreshH1 => {
-            let tcp = TcpStream::connect((ctx.host.as_str(), ctx.port))
+            let tcp = dial(&ctx.host, ctx.port)
                 .await
                 .map_err(|e| format!("upstream: {e}"))?;
             let mut s = h1_handshake(tcp).await?;
@@ -569,7 +631,10 @@ async fn exchange(
     });
     let up_req = Request::from_parts(parts, req_body.boxed_unsync());
 
-    let mut resp = match send(&ctx, &up, up_req).await {
+    let waiting = RowGuard::new(&inner, id, started);
+    let sent = send(&ctx, &up, up_req).await;
+    waiting.disarm();
+    let mut resp = match sent {
         Ok(r) => r,
         Err(e) => {
             inner.update(id, |r| {
@@ -605,7 +670,10 @@ async fn exchange(
     if let (Some(client_upgrade), StatusCode::SWITCHING_PROTOCOLS) = (client_upgrade, status) {
         let up_upgrade = hyper::upgrade::on(&mut resp);
         inner.update(id, |r| r.summary.ws_messages = Some(WsCounts::default()));
-        tokio::spawn(ws_relay(inner, id, started, client_upgrade, up_upgrade));
+        tokio::spawn(async move {
+            let relay = ws_relay(inner.clone(), id, started, client_upgrade, up_upgrade);
+            inner.conns.run(relay).await;
+        });
         let (parts, _) = resp.into_parts();
         return Ok(Response::from_parts(parts, empty()));
     }
@@ -643,6 +711,7 @@ async fn ws_relay(
     client: hyper::upgrade::OnUpgrade,
     upstream: hyper::upgrade::OnUpgrade,
 ) {
+    let _row = RowGuard::new(&inner, id, started);
     let (c, u) = tokio::join!(client, upstream);
     let (Ok(c), Ok(u)) = (c, u) else {
         inner.update(id, |r| {
@@ -709,7 +778,7 @@ async fn connect(
         tls: true,
         server_name: None,
     };
-    let upstream = match TcpStream::connect((ctx.host.as_str(), ctx.port)).await {
+    let upstream = match dial(&ctx.host, ctx.port).await {
         Ok(s) => s,
         Err(e) => {
             let proto = if decrypt {
@@ -724,18 +793,21 @@ async fn connect(
             );
         }
     };
-    let _ = upstream.set_nodelay(true);
     let on_upgrade = hyper::upgrade::on(req);
+    let inner = ctx.inner.clone();
     tokio::spawn(async move {
-        let Ok(upgraded) = on_upgrade.await else {
-            return;
+        let work = async {
+            let Ok(upgraded) = on_upgrade.await else {
+                return;
+            };
+            let client = TokioIo::new(upgraded);
+            if decrypt {
+                mitm(ctx, client, upstream).await;
+            } else {
+                tunnel(&ctx, client, upstream, note).await;
+            }
         };
-        let client = TokioIo::new(upgraded);
-        if decrypt {
-            mitm(ctx, client, upstream).await;
-        } else {
-            tunnel(&ctx, client, upstream, note).await;
-        }
+        inner.conns.run(work).await;
     });
     Response::new(empty())
 }
@@ -785,6 +857,7 @@ where
     s.client = ctx.client.clone();
     s.note = note;
     let id = ctx.inner.insert(s, |_| {});
+    let _row = RowGuard::new(&ctx.inner, id, started);
     let live = Arc::new(TunnelLive {
         inner: ctx.inner.clone(),
         id,
@@ -1179,6 +1252,50 @@ mod tests {
         assert_eq!(grpc_status(&headers(&[("grpc-status", "5")])), Some(5));
         assert_eq!(grpc_status(&headers(&[("grpc-status", "x")])), None);
         assert_eq!(grpc_status(&HeaderMap::new()), None);
+    }
+
+    #[tokio::test]
+    async fn an_upstream_socket_has_keepalive_so_a_dead_one_is_closed() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = dial("127.0.0.1", l.local_addr().unwrap().port())
+            .await
+            .unwrap();
+        let s = socket2::SockRef::from(&tcp);
+        assert!(s.keepalive().unwrap());
+        #[cfg(unix)]
+        {
+            assert_eq!(s.tcp_keepalive_time().unwrap(), KEEPALIVE_IDLE);
+            assert_eq!(s.tcp_keepalive_interval().unwrap(), KEEPALIVE_EVERY);
+            assert_eq!(s.tcp_keepalive_retries().unwrap(), KEEPALIVE_TRIES);
+        }
+    }
+
+    /// Virtual time: with nothing else to do the clock jumps to the pool's next sweep.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_pooled_upstream_connection_is_closed() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let closed = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            assert!(s.read(&mut buf).await.unwrap() > 0, "the request");
+            s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            s.read(&mut buf).await.unwrap()
+        });
+        let client = plain_client();
+        let req = Request::get(format!("http://127.0.0.1:{port}/"))
+            .body(empty())
+            .unwrap();
+        let res = client.request(req).await.unwrap();
+        res.into_body().collect().await.unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(300), closed)
+            .await
+            .expect("still open after 300 s idle")
+            .unwrap();
+        assert_eq!(n, 0, "closed, not written to");
+        drop(client);
     }
 
     /// A tunnel row's Size and `encrypted · n ↑ m ↓` come from these two counts: each

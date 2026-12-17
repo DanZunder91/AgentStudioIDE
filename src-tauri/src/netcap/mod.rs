@@ -17,12 +17,14 @@ pub mod types;
 pub mod wsframe;
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::CertificateDer;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 pub use types::{
     BypassInfo, ClientProcess, FlowBody, FlowDetail, FlowProto, FlowState, FlowSummary,
@@ -100,7 +102,9 @@ pub(crate) struct Inner {
     bundle: OnceLock<PathBuf>,
     /// Set when the background [`Inner::prepare_trust`] has finished (bundle refreshed).
     refreshed: OnceLock<()>,
-    pub(crate) plain: proxy::PlainClient,
+    /// Swapped by [`Netcap::reset_connections`], which is how its idle connections are dropped.
+    pub(crate) plain: Mutex<proxy::PlainClient>,
+    pub(crate) conns: Connections,
     skipped_reason: Option<String>,
     /// Only the proxy-related vars of `config.user_env` (`*_proxy`, `no_proxy`, `NODE_OPTIONS`,
     /// any case), so [`pty_env`] and [`Netcap::injecting_port`] judge against this start env.
@@ -128,6 +132,20 @@ impl Inner {
     pub(crate) fn update(&self, id: u64, f: impl FnOnce(&mut FlowRecord)) {
         if lock(&self.store).update(id, f) {
             self.wake.notify_one();
+        }
+    }
+
+    /// End a row still pending: its connection was dropped before it finished.
+    pub(crate) fn end_if_pending(&self, id: u64, started: Instant) {
+        let pending = lock(&self.store)
+            .get(id)
+            .is_some_and(|r| r.summary.state == FlowState::Pending);
+        if pending {
+            self.update(id, |r| {
+                r.summary.state = FlowState::Error;
+                r.summary.error = Some("connection closed before it finished".into());
+                r.summary.duration_ms = Some(started.elapsed().as_millis() as u64);
+            });
         }
     }
 
@@ -237,6 +255,39 @@ impl Inner {
             }
         }
         let _ = self.refreshed.set(());
+    }
+}
+
+/// The proxy's open client connections, and the switch that drops them all.
+#[derive(Default)]
+pub(crate) struct Connections {
+    open: AtomicUsize,
+    resets: watch::Sender<u64>,
+}
+
+impl Connections {
+    /// Run one connection's work, counted, until it ends or a reset drops it (and its sockets).
+    pub(crate) async fn run(&self, work: impl Future<Output = ()>) {
+        struct Open<'a>(&'a AtomicUsize);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let mut reset = self.resets.subscribe();
+        self.open.fetch_add(1, Ordering::Relaxed);
+        let _open = Open(&self.open);
+        tokio::select! {
+            _ = work => {}
+            _ = reset.changed() => {}
+        }
+    }
+
+    /// Drop every connection now running; returns how many there were.
+    fn reset(&self) -> usize {
+        let open = self.open.load(Ordering::Relaxed);
+        self.resets.send_modify(|n| *n += 1);
+        open
     }
 }
 
@@ -362,7 +413,8 @@ impl Netcap {
             upstream_tls: OnceLock::new(),
             bundle: OnceLock::new(),
             refreshed: OnceLock::new(),
-            plain: proxy::plain_client(),
+            plain: Mutex::new(proxy::plain_client()),
+            conns: Connections::default(),
             skipped_reason: env::skipped_reason(&config.user_env),
             proxy_env: env::proxy_related(&config.user_env),
             shim_dir,
@@ -562,6 +614,13 @@ impl Netcap {
 
     pub fn clear(&self) {
         lock(&self.inner.store).clear();
+    }
+
+    /// Drop every connection through the proxy, idle pooled ones included; clients re-dial, with
+    /// a fresh name lookup. Returns how many client connections were closed.
+    pub fn reset_connections(&self) -> usize {
+        *lock(&self.inner.plain) = proxy::plain_client();
+        self.inner.conns.reset()
     }
 
     /// Treat these executable names as if they were on the decrypt allowlist
@@ -781,6 +840,13 @@ pub fn netcap_clear() {
     if let Some(nc) = GLOBAL.get() {
         nc.clear();
     }
+}
+
+/// Settings ▸ Reset network connections: how many were closed (0 when the proxy is not running).
+/// `async`: the new HTTP client and the dropped sockets belong on the runtime, not the UI thread.
+#[tauri::command]
+pub async fn netcap_reset_connections() -> usize {
+    GLOBAL.get().map_or(0, Netcap::reset_connections)
 }
 
 #[cfg(test)]

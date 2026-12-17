@@ -15,6 +15,8 @@ pub mod context_usage;
 pub mod db;
 pub mod events;
 pub mod external_agents;
+#[cfg(unix)]
+pub mod fd_limit;
 pub mod find;
 pub mod find_cancel;
 pub mod find_files;
@@ -101,6 +103,11 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First: everything below opens handles, and terminals inherit the limit.
+    #[cfg(unix)]
+    if let Err(e) = fd_limit::raise() {
+        eprintln!("open-file limit not raised: {e}");
+    }
     // Install the ONE rustls provider (`ring`) before any socket: reqwest's builder panics
     // without one, and one install keeps HTTP, WS and gRPC on one backend. Idempotent.
     tls::install_crypto_provider();
@@ -267,6 +274,7 @@ pub fn run() {
             netcap::netcap_snapshot,
             netcap::netcap_flow,
             netcap::netcap_clear,
+            netcap::netcap_reset_connections,
             // Network · whole computer.
             netmachine::netmachine_status,
             netmachine::netmachine_start,
