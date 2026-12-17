@@ -184,11 +184,11 @@ async fn read_request(
 ) -> Option<(RequestHead, String, Vec<u8>)> {
     let Some(mut head) = read_head(stream).await else {
         // Malformed / oversized / truncated — refuse without a callback.
-        let _ = respond(stream, 400, "bad request").await;
+        refuse(stream, 400, "bad request").await;
         return None;
     };
 
-    // Security boundary, decided on HEADERS: without the token no body byte is read,
+    // Security boundary, decided on HEADERS: without the token no body byte is kept,
     // and a wrong token is dropped exactly like an attacker.
     let token_ok = head
         .token
@@ -196,14 +196,14 @@ async fn read_request(
         .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
         .unwrap_or(false);
     if !token_ok {
-        let _ = respond(stream, 403, "forbidden").await;
+        refuse(stream, 403, "forbidden").await;
         return None;
     }
 
     // A valid token but no terminal id is a malformed hook, not an attacker — still
     // nothing to bind, so drop it.
     let Some(terminal_id) = head.terminal_id.clone() else {
-        let _ = respond(stream, 400, "missing terminal").await;
+        refuse(stream, 400, "missing terminal").await;
         return None;
     };
 
@@ -215,12 +215,12 @@ async fn read_request(
             "hook listener: refused a {}-byte hook payload (cap {MAX_BODY})",
             head.content_length
         );
-        let _ = respond(stream, 400, "payload too large").await;
+        refuse(stream, 400, "payload too large").await;
         return None;
     }
     let prefix = std::mem::take(&mut head.body_prefix);
     let Some(body) = read_body(stream, prefix, head.content_length).await else {
-        let _ = respond(stream, 400, "bad request").await;
+        refuse(stream, 400, "bad request").await;
         return None;
     };
     Some((head, terminal_id, body))
@@ -310,6 +310,16 @@ async fn read_body(
     }
     body.truncate(content_length);
     Some(body)
+}
+
+/// Answer a refusal, then discard what the peer is still sending: closing on unread bytes resets
+/// the connection and can destroy the answer. Runs inside the caller's [`READ_TIMEOUT`].
+async fn refuse(stream: &mut TcpStream, status: u16, reason: &str) {
+    if respond(stream, status, reason).await.is_err() || stream.shutdown().await.is_err() {
+        return;
+    }
+    let mut discard = [0u8; 4096];
+    while matches!(stream.read(&mut discard).await, Ok(n) if n > 0) {}
 }
 
 async fn respond(stream: &mut TcpStream, status: u16, reason: &str) -> std::io::Result<()> {
