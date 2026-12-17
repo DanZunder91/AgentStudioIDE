@@ -186,7 +186,7 @@ async fn a_body_past_64_kib_is_delivered_whole() {
 }
 
 /// The token is checked on headers before any body byte, so a forger declaring a large body is
-/// answered 403 at once and holds no task open.
+/// answered 403 at once.
 #[tokio::test]
 async fn a_wrong_token_is_refused_before_its_body_is_read() {
     let (url, _token, received) = start_listener();
@@ -210,6 +210,52 @@ async fn a_wrong_token_is_refused_before_its_body_is_read() {
         status.starts_with("HTTP/1.1 403"),
         "expected 403, got {status:?}"
     );
+    assert!(received.list().is_empty());
+}
+
+/// A refusal still reaches a client whose body arrives after it (head and body are separate
+/// writes in `agent-studio`). Closing on unread bytes would reset the connection instead.
+#[tokio::test]
+async fn a_refusal_reaches_a_client_still_sending_its_body() {
+    let (url, _token, received) = start_listener();
+    let body = "x".repeat(2_000);
+    let request = post("not-the-token", "term-1", &body);
+    let head = &request[..request.len() - body.len()];
+    let mut stream = TcpStream::connect(("127.0.0.1", port_of(&url)))
+        .await
+        .unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    // The answer is here, so the listener has decided; give a close time to land.
+    stream.peek(&mut [0u8; 1]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    stream.write_all(body.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .await
+        .expect("the connection was reset");
+    assert!(response.starts_with(b"HTTP/1.1 403"));
+    assert!(received.list().is_empty());
+}
+
+/// Discarding a refused body is bounded: a peer that never stops sending is cut off.
+#[tokio::test]
+async fn a_refused_client_that_keeps_sending_is_cut_off() {
+    let (url, _token, received) = start_listener();
+    let mut stream = TcpStream::connect(("127.0.0.1", port_of(&url)))
+        .await
+        .unwrap();
+    let head = "POST /hook HTTP/1.1\r\nX-AgentStudio-Token: not-the-token\r\n\
+                Content-Length: 1000000000\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let cut_off = tokio::time::timeout(Duration::from_secs(20), async {
+        while stream.write_all(&[b'x'; 1024]).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    cut_off.await.expect("still accepting a refused body");
     assert!(received.list().is_empty());
 }
 
