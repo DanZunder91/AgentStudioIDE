@@ -44,6 +44,11 @@ export function netcapClear(): Promise<void> {
   return invoke<void>("netcap_clear");
 }
 
+/** Drop every connection through the proxy; clients re-dial. Returns how many were closed. */
+export function netcapResetConnections(): Promise<number> {
+  return invoke<number>("netcap_reset_connections");
+}
+
 /** Subscribe to `netcap://flow`. */
 export function listenFlows(onBatch: (batch: FlowSummary[]) => void): Promise<UnlistenFn> {
   return listen<FlowSummary[]>(NETCAP_FLOW_EVENT, (event) => onBatch(event.payload));

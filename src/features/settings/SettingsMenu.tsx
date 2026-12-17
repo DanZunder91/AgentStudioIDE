@@ -19,6 +19,7 @@ import {
   usageFooterStyleLabel,
 } from "../usage/usageFooterStyle";
 import { ClaudeMcpItem } from "./ClaudeMcpItem";
+import { ResetConnectionsItem } from "./ResetConnectionsItem";
 import { UsageFooterPreview } from "./UsageFooterPreview";
 import "./settings.css";
 
@@ -541,6 +542,9 @@ export function SettingsMenu(): React.JSX.Element {
               Review a colleague&rsquo;s file before anything is added.
             </span>
           </button>
+
+          <div className="settings-menu__separator" role="separator" />
+          <ResetConnectionsItem />
 
           {/* ── Agent Studio's tools in Claude Code ─────────────────────────────
               The menu's way to `agent-studio mcp install|uninstall`. It asks Claude Code

@@ -752,6 +752,140 @@ async fn a_websocket_upgrade_is_a_ws_flow_with_live_message_counts() {
     assert!(f.req_bytes > 0 && f.res_bytes > 0);
 }
 
+/// Settings ▸ Reset network connections on what an agent really holds: a decrypted connection,
+/// HTTP/2 or 1.1, with a request the server never answers (a socket that died in a sleep).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_drops_a_decrypted_connection_stuck_on_a_request() {
+    for alpn in [&b"h2"[..], &b"http/1.1"[..]] {
+        let what = String::from_utf8_lossy(alpn).into_owned();
+        let upstream_ca = Ca::generate().unwrap();
+        let leaf = upstream_ca.leaf_for("localhost").unwrap();
+        let mut server = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(leaf.chain.clone(), leaf.key())
+            .unwrap();
+        server.alpn_protocols = vec![alpn.to_vec()];
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = l.local_addr().unwrap().port();
+        let server_side = tokio::spawn(async move {
+            let (tcp, _) = l.accept().await.unwrap();
+            let tls = tokio_rustls::TlsAcceptor::from(Arc::new(server))
+                .accept(tcp)
+                .await
+                .unwrap();
+            let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
+            let never = service_fn(|_: Request<Incoming>| {
+                std::future::pending::<Result<Response<UBody>, Infallible>>()
+            });
+            if h2 {
+                let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(tls), never)
+                    .await;
+            } else {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(tls), never)
+                    .await;
+            }
+        });
+
+        let (nc, _) = proxy(vec![upstream_ca.ca_der().clone()]);
+        decrypt_for_me(&nc);
+        let tcp = connect_through(&nc, "localhost", up, "term-r").await;
+        let mut roots = rustls::RootCertStore::empty();
+        for c in pem_certs(&nc.ca_pem().unwrap()) {
+            roots.add(c).unwrap();
+        }
+        let mut cfg = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        cfg.alpn_protocols = vec![alpn.to_vec()];
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+            .connect("localhost".try_into().unwrap(), tcp)
+            .await
+            .unwrap();
+        let req = Request::get(format!("https://localhost:{up}/stuck"))
+            .body(full(""))
+            .unwrap();
+        let h2 = alpn == b"h2";
+        let request = tokio::spawn(async move {
+            let io = TokioIo::new(tls);
+            if h2 {
+                let (mut send, conn) =
+                    hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+                        .await
+                        .unwrap();
+                tokio::spawn(conn);
+                send.send_request(req).await
+            } else {
+                let (mut send, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+                tokio::spawn(conn);
+                send.send_request(req).await
+            }
+        });
+        wait_for(&nc, "the pending request", |f| f.path == "/stuck").await;
+
+        assert_eq!(nc.reset_connections(), 1, "{what}");
+
+        let soon = std::time::Duration::from_secs(10);
+        let answer = tokio::time::timeout(soon, request)
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the client is still waiting"))
+            .unwrap();
+        assert!(answer.is_err(), "{what}: {answer:?}");
+        tokio::time::timeout(soon, server_side)
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the upstream socket is still open"))
+            .unwrap();
+        let f = wait_for(&nc, "the row ended", |f| {
+            f.path == "/stuck" && f.state != FlowState::Pending
+        })
+        .await;
+        assert_eq!(f.state, FlowState::Error, "{what}");
+        assert_eq!(nc.reset_connections(), 0, "{what}: nothing left open");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_closes_an_open_websocket_and_its_row() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap().port();
+    let server_side = tokio::spawn(async move {
+        let (s, _) = l.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+        while let Some(Ok(_)) = ws.next().await {}
+    });
+    let (nc, _) = proxy(Vec::new());
+    let mut s = TcpStream::connect(("127.0.0.1", nc.port())).await.unwrap();
+    let handshake = format!(
+        "GET http://127.0.0.1:{up}/live HTTP/1.1\r\nHost: 127.0.0.1:{up}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    s.write_all(handshake.as_bytes()).await.unwrap();
+    let head = read_head(&mut s).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(s, Role::Client, None).await;
+    ws.send(Message::text("hi")).await.unwrap();
+    wait_for(&nc, "the message", |f| {
+        f.ws_messages == Some(WsCounts { up: 1, down: 0 })
+    })
+    .await;
+
+    assert_eq!(nc.reset_connections(), 1);
+
+    let soon = std::time::Duration::from_secs(10);
+    let end = tokio::time::timeout(soon, ws.next())
+        .await
+        .expect("the client side is still open");
+    assert!(!matches!(end, Some(Ok(_))), "{end:?}");
+    tokio::time::timeout(soon, server_side)
+        .await
+        .expect("the server side is still open")
+        .unwrap();
+    let f = wait_for(&nc, "the row ended", |f| f.state != FlowState::Pending).await;
+    assert_eq!(f.state, FlowState::Error);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_origin_form_request_is_refused_with_400() {
     let (nc, _) = proxy(Vec::new());

@@ -72,6 +72,12 @@ describe("SettingsMenu", () => {
     expect(popover()).toBeNull();
   });
 
+  it("offers Reset network connections on the first page", () => {
+    render(<SettingsMenu />);
+    fireEvent.click(trigger());
+    expect(screen.getByRole("menuitem", { name: /^Reset network connections/ })).toBeEnabled();
+  });
+
   it("closes on Escape", () => {
     render(<SettingsMenu />);
     fireEvent.click(trigger());
